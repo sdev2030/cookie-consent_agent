@@ -37,6 +37,7 @@ export function buildSystemPrompt(action: ConsentAction): string {
     '- Choose element indices only from the latest observe_page snapshot.',
     '- Never choose an "Accept all" button unless the desired action is accept all cookies.',
     '- After acting, call verify_dismissed, then finish with an outcome and a reason.',
+    '- If no consent banner is present, finish with outcome "unhandled" and a reason that begins with "no-banner:".',
     '- Tool errors come back as messages; read them and adapt (re-observe, pick another index).',
     'Tools:',
     toolLines,

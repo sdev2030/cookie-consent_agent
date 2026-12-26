@@ -2,6 +2,8 @@
 
 export type ConsentAction = 'reject' | 'accept-necessary' | 'accept-all' | 'none';
 export type RunOutcome = 'handled' | 'unhandled' | 'failed';
+/** What kicked a run off: page load, a second-chance re-check, or the popup. */
+export type RunTrigger = 'auto' | 'retry' | 'manual';
 
 export interface LlmConfig {
   /** OpenAI-compatible base URL, e.g. http://10.0.0.245:18400/v1 (LAN vLLM) or https://api.openai.com/v1 */
@@ -64,6 +66,8 @@ export interface RunLog {
   runId: string;
   domain: string;
   action: ConsentAction;
+  /** Absent on runs logged before trigger labelling existed. */
+  trigger?: RunTrigger;
   startedAt: number;
   outcome: RunOutcome | 'running';
   finishReason?: string;

@@ -19,6 +19,7 @@ const el = {
   model: $<HTMLInputElement>('model'),
   save: $<HTMLButtonElement>('save'),
   runNow: $<HTMLButtonElement>('run-now'),
+  refresh: $<HTMLButtonElement>('refresh-runs'),
   runs: $<HTMLDivElement>('runs'),
   export: $<HTMLButtonElement>('export'),
   clear: $<HTMLButtonElement>('clear'),
@@ -62,8 +63,9 @@ function renderRuns(runs: RunLog[]): void {
     const last = run.steps.at(-1);
     const endedAt = last ? last.ts + last.durationMs : run.startedAt;
     const seconds = Math.max(0, Math.round((endedAt - run.startedAt) / 1000));
+    const trigger = run.trigger && run.trigger !== 'auto' ? ` [${run.trigger}]` : '';
     summary.textContent =
-      `${run.domain} — ${run.outcome} · ${run.steps.length} steps · ~${seconds}s` +
+      `${run.domain}${trigger} — ${run.outcome} · ${run.steps.length} steps · ~${seconds}s` +
       (run.finishReason ? ` · ${run.finishReason}` : '');
     details.append(summary);
     for (const step of run.steps) details.append(stepBlock(step));
@@ -113,6 +115,10 @@ el.runNow.addEventListener('click', () => {
         el.runNow.textContent = 'Could not reach the page';
       });
   });
+});
+
+el.refresh.addEventListener('click', () => {
+  void storage.getRuns().then(renderRuns);
 });
 
 el.export.addEventListener('click', () => {

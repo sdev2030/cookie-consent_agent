@@ -88,7 +88,13 @@ the toolbar icon to open the popup:
   agent's **thought**, the **tool call** (name + args), and the **tool result** — including how
   many messages were resent in that query. Errors appear as messages the agent recovered from.
 - **Export runs (JSON)** — download every stored run as a JSON file (the complete-flow audit
-  artifact). **Clear log** empties it.
+  artifact). **Clear log** empties it. **Refresh** re-reads the log without reopening the popup.
+
+A note on repeated testing: once the agent (or you) has answered a site's consent prompt, the
+site stores that choice — reloads then legitimately finish `unhandled` with a `no-banner:`
+reason, because there is nothing left to click. To re-test the handling flow on the same
+site, clear its cookies/site data first. Runs triggered by second-chance re-checks are
+labelled `[retry]` in the list.
 
 ## How the agent works
 
@@ -106,6 +112,12 @@ assistant responses + tool results). Tool failures never crash the loop: an erro
 back into the conversation as a normal tool result and the model gets another turn. Unparseable
 model output gets one corrective retry. The whole history of a run is what the popup trace and
 the JSON export show.
+
+If a run finishes `unhandled` having seen **no banner at all**, the extension schedules bounded
+second-chance re-checks (+4 s, +9 s): consent banners are often injected by the site's CMP a
+few seconds after load, and a single fixed-delay scan would make identical page loads finish
+differently depending purely on timing. Re-checks are logged as separate runs labelled
+`[retry]` and stop as soon as one handles the banner (or the budget is spent).
 
 ### Constraint mapping (assignment rubric)
 
