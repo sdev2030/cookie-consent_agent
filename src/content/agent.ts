@@ -1,0 +1,198 @@
+// The agent loop (plan §3): full-history ReAct-JSON, capped iterations, every
+// step logged. The LLM transport is injected — tests use a scripted fake,
+// production wires the service-worker proxy.
+//
+// PART-6 ERGONOMICS: the loop never crashes on bad model output. Unparseable
+// responses, unknown tools, and tool errors all become messages in the history;
+// the model gets another turn until it finishes or the iteration cap is hit.
+
+import { MAX_ITERATIONS } from '../shared/config';
+import type { AgentStep, ChatFn, ChatMessage, ConsentAction, RunOutcome } from '../shared/types';
+import { TOOLS, getTool, safeRun, unknownToolError, type ToolContext } from './tools';
+
+/** Step results are truncated to this many characters before logging (plan §6: 2KB). */
+export const RESULT_MAX = 2000;
+
+const ACTION_LABELS: Record<ConsentAction, string> = {
+  reject: 'reject non-essential',
+  'accept-necessary': 'accept only necessary cookies',
+  'accept-all': 'accept all cookies',
+  none: 'do nothing (report only)',
+};
+
+export interface ParsedStep {
+  thought: string;
+  tool: string;
+  args: unknown;
+}
+
+export function buildSystemPrompt(action: ConsentAction): string {
+  const toolLines = TOOLS.map((t) => `- ${t.name} ${t.argsSchema}: ${t.description}`).join('\n');
+  return [
+    'You are an autonomous agent handling cookie consent banners on behalf of a user.',
+    `The user's desired action is: ${ACTION_LABELS[action]}.`,
+    'Work step by step. Each turn, respond with exactly one JSON object and nothing else:',
+    '{"thought": "<your reasoning for this step>", "tool": "<tool name>", "args": <object>}',
+    'Rules:',
+    '- Choose element indices only from the latest observe_page snapshot.',
+    '- Never choose an "Accept all" button unless the desired action is accept all cookies.',
+    '- After acting, call verify_dismissed, then finish with an outcome and a reason.',
+    '- Tool errors come back as messages; read them and adapt (re-observe, pick another index).',
+    'Tools:',
+    toolLines,
+  ].join('\n');
+}
+
+function extractJson(raw: string): string | null {
+  const t = raw.trim();
+  const fenced = t.match(/^```(?:json)?\s*\n?([\s\S]*?)\n?\s*```$/);
+  const body = (fenced ? fenced[1] : t).trim();
+  if (body.startsWith('{')) return body;
+  const start = body.indexOf('{');
+  const end = body.lastIndexOf('}');
+  if (start >= 0 && end > start) return body.slice(start, end + 1);
+  return null;
+}
+
+/** Parse the model's strict-JSON step; null means "not a valid step response". */
+export function parseStepResponse(raw: string): ParsedStep | null {
+  const candidate = extractJson(raw);
+  if (!candidate) return null;
+  try {
+    const obj: unknown = JSON.parse(candidate);
+    if (typeof obj !== 'object' || obj === null || Array.isArray(obj)) return null;
+    const rec = obj as Record<string, unknown>;
+    if (typeof rec.tool !== 'string') return null;
+    return {
+      thought: typeof rec.thought === 'string' ? rec.thought : '',
+      tool: rec.tool,
+      args: rec.args ?? {},
+    };
+  } catch {
+    return null;
+  }
+}
+
+const truncate = (s: string): string => (s.length > RESULT_MAX ? s.slice(0, RESULT_MAX) : s);
+
+const resultToString = (r: unknown): string =>
+  truncate(typeof r === 'string' ? r : JSON.stringify(r));
+
+export interface AgentDeps {
+  doc: Document;
+  domain: string;
+  action: ConsentAction;
+  maxIterations: number;
+  chat: ChatFn;
+  /** Called once per logged step (live trace updates). */
+  onStep?: (step: AgentStep) => void;
+}
+
+export interface AgentResult {
+  outcome: RunOutcome;
+  reason: string;
+  steps: AgentStep[];
+}
+
+export function createAgent(deps: AgentDeps) {
+  const ctx: ToolContext = {
+    doc: deps.doc,
+    action: deps.action,
+    state: { observation: null, elements: [], containers: [] },
+  };
+
+  async function run(): Promise<AgentResult> {
+    const history: ChatMessage[] = [
+      { role: 'system', content: buildSystemPrompt(deps.action) },
+      {
+        role: 'user',
+        content: `Handle the cookie consent banner on ${deps.domain}. Desired action: ${ACTION_LABELS[deps.action]}.`,
+      },
+    ];
+    const steps: AgentStep[] = [];
+    const cap = Math.max(1, Math.min(deps.maxIterations, MAX_ITERATIONS));
+
+    const logStep = (step: AgentStep): void => {
+      steps.push(step);
+      deps.onStep?.(step);
+    };
+
+    for (let iteration = 1; iteration <= cap; iteration++) {
+      const sent = history.length;
+      const startedAt = Date.now();
+      let raw: string;
+      try {
+        raw = await deps.chat(history);
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        logStep({
+          iteration,
+          ts: startedAt,
+          thought: '',
+          tool: '<llm-error>',
+          args: null,
+          result: `Error: LLM call failed — ${msg}.`,
+          durationMs: Date.now() - startedAt,
+          historyMessages: sent,
+          rawResponseChars: 0,
+        });
+        return { outcome: 'failed', reason: `llm-call-failed: ${msg}`, steps };
+      }
+
+      const chars = raw.length;
+      const parsed = parseStepResponse(raw);
+      if (!parsed) {
+        history.push({ role: 'assistant', content: raw });
+        history.push({
+          role: 'user',
+          content:
+            'Your last response was not valid JSON. Respond with exactly one JSON object: ' +
+            '{"thought": string, "tool": string, "args": object}.',
+        });
+        logStep({
+          iteration,
+          ts: startedAt,
+          thought: '',
+          tool: '<parse-error>',
+          args: null,
+          result:
+            'Error: response was not valid JSON — try again with exactly the JSON object schema.',
+          durationMs: Date.now() - startedAt,
+          historyMessages: sent,
+          rawResponseChars: chars,
+        });
+        continue;
+      }
+
+      history.push({ role: 'assistant', content: raw });
+      const tool = getTool(parsed.tool);
+      const outcome = tool
+        ? safeRun(tool, parsed.args, ctx)
+        : { ok: false, result: unknownToolError(parsed.tool) };
+      logStep({
+        iteration,
+        ts: startedAt,
+        thought: parsed.thought,
+        tool: parsed.tool,
+        args: parsed.args,
+        result: resultToString(outcome.result),
+        durationMs: Date.now() - startedAt,
+        historyMessages: sent,
+        rawResponseChars: chars,
+      });
+      history.push({
+        role: 'user',
+        content: JSON.stringify({ tool: parsed.tool, ok: outcome.ok, result: outcome.result }),
+      });
+
+      if (parsed.tool === 'finish' && outcome.ok) {
+        const a = parsed.args as { outcome: RunOutcome; reason: string };
+        return { outcome: a.outcome, reason: a.reason, steps };
+      }
+    }
+
+    return { outcome: 'failed', reason: `iteration cap (${cap}) reached without finish`, steps };
+  }
+
+  return { run };
+}

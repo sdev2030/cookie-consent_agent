@@ -1,0 +1,120 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      body {
+        font:
+          13px/1.45 system-ui,
+          sans-serif;
+        width: 400px;
+        margin: 0;
+      }
+      main {
+        padding: 12px 14px;
+      }
+      h1 {
+        font-size: 15px;
+        margin: 0 0 8px;
+      }
+      h2 {
+        font-size: 13px;
+        margin: 14px 0 6px;
+      }
+      label {
+        display: block;
+        margin: 6px 0;
+      }
+      input[type='text'],
+      input[type='password'],
+      select {
+        width: 100%;
+        box-sizing: border-box;
+      }
+      button {
+        margin: 4px 6px 4px 0;
+      }
+      .note {
+        color: #666;
+        font-size: 11px;
+        margin: 4px 0;
+      }
+      details {
+        border: 1px solid #ddd;
+        border-radius: 4px;
+        padding: 4px 6px;
+        margin: 4px 0;
+      }
+      summary {
+        cursor: pointer;
+        font-weight: 600;
+      }
+      .step {
+        border-top: 1px solid #eee;
+        margin-top: 4px;
+        padding-top: 4px;
+      }
+      .step p.thought {
+        margin: 2px 0;
+        white-space: pre-wrap;
+      }
+      .step pre {
+        margin: 2px 0;
+        white-space: pre-wrap;
+        word-break: break-word;
+        background: #f6f6f6;
+        padding: 3px;
+        font-size: 11px;
+      }
+      .step pre.error {
+        background: #fdecea;
+      }
+      .meta {
+        color: #888;
+        font-size: 11px;
+      }
+      .row {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Cookie Consent Agent</h1>
+      <label class="row"
+        ><input type="checkbox" id="enabled" /> Enabled (runs on pages you visit)</label
+      >
+      <label>
+        Desired action
+        <select id="action">
+          <option value="reject">Reject non-essential (recommended)</option>
+          <option value="accept-necessary">Accept only necessary</option>
+          <option value="accept-all">Accept all</option>
+          <option value="none">Do nothing (report only)</option>
+        </select>
+      </label>
+      <button id="run-now">Run on this page</button>
+
+      <h2>LLM backend</h2>
+      <label
+        >Base URL <input id="baseUrl" type="text" placeholder="http://localhost:18400/v1"
+      /></label>
+      <label
+        >API key <input id="apiKey" type="password" placeholder="(optional for local endpoints)"
+      /></label>
+      <label>Model <input id="model" type="text" placeholder="qwen4-35b" /></label>
+      <button id="save">Save settings</button>
+      <p class="note">
+        Stored locally in this browser. Local endpoints (vLLM, Ollama, LM Studio) need no key.
+      </p>
+
+      <h2>Agent runs</h2>
+      <div id="runs">No runs yet.</div>
+      <button id="export">Export runs (JSON)</button>
+      <button id="clear">Clear log</button>
+    </main>
+    <script src="popup.js"></script>
+  </body>
+</html>

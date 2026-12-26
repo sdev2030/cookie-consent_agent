@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "Cookie Consent Agent",
+  "version": "0.1.0",
+  "description": "An LLM agent handles cookie consent banners with a visible reasoning trace: it observes the page, reasons, acts through tools, and verifies — every step logged. Backend configurable: local (vLLM/Ollama) or any OpenAI-compatible cloud API.",
+  "permissions": ["storage"],
+  "host_permissions": ["<all_urls>"],
+  "background": {
+    "service_worker": "background/sw.js"
+  },
+  "action": {
+    "default_popup": "popup/popup.html",
+    "default_title": "Cookie Consent Agent"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content/main.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

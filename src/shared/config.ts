@@ -1,0 +1,45 @@
+// Settings defaults + sanitization. The default backend is the local DGX Spark vLLM
+// endpoint serving qwen4-35b; every field is editable for Ollama/LM Studio/cloud.
+
+import type { ConsentAction, LlmConfig, Settings, SettingsPatch } from './types';
+
+/** Hard cap on agent iterations (plan §3: max 6). */
+export const MAX_ITERATIONS = 6;
+
+export const DEFAULT_SETTINGS: Settings = {
+  enabled: true,
+  defaultAction: 'reject',
+  llm: {
+    baseUrl: 'http://localhost:18400/v1',
+    model: 'qwen4-35b',
+    maxIterations: MAX_ITERATIONS,
+  },
+};
+
+const clampIterations = (n: unknown): number => {
+  const v = Math.trunc(Number(n));
+  if (!Number.isFinite(v)) return 1;
+  return Math.min(MAX_ITERATIONS, Math.max(1, v));
+};
+
+const trimOr = (value: unknown, fallback: string): string => {
+  const v = typeof value === 'string' ? value.trim() : '';
+  return v || fallback;
+};
+
+/** Merge a (possibly partial, possibly junk) patch over the defaults; never throws. */
+export function sanitizeSettings(patch: SettingsPatch = {}): Settings {
+  const base = DEFAULT_SETTINGS;
+  const llmPatch: Partial<LlmConfig> = patch.llm ?? {};
+  const apiKey = trimOr(llmPatch.apiKey, '');
+  return {
+    enabled: typeof patch.enabled === 'boolean' ? patch.enabled : base.enabled,
+    defaultAction: (patch.defaultAction ?? base.defaultAction) as ConsentAction,
+    llm: {
+      baseUrl: trimOr(llmPatch.baseUrl, base.llm.baseUrl),
+      apiKey: apiKey || undefined,
+      model: trimOr(llmPatch.model, base.llm.model),
+      maxIterations: clampIterations(llmPatch.maxIterations ?? base.llm.maxIterations),
+    },
+  };
+}

@@ -1,0 +1,115 @@
+# Cookie Consent Agent
+
+A Chrome extension (Manifest V3) where an **LLM agent** handles cookie-consent banners — not
+hardcoded rules. The agent observes the page, reasons step by step, acts through a small set of
+tools, verifies the result, and finishes. Every step is shown in a live trace and logged
+completely, so you can see exactly what the agent thought, called, and got back.
+
+There is **no deterministic detection logic** in this repo: no selector rules, no CMP API hooks,
+no phrase heuristics. The LLM is the only brain. The backend is configurable — by default it
+points at a local vLLM endpoint (`http://localhost:18400/v1`, model `qwen4-35b`), and any
+OpenAI-compatible local (Ollama, LM Studio) or cloud API works.
+
+If the agent cannot safely handle a banner, it does nothing and logs the run as `unhandled` or
+`failed` — it never guesses with "Accept all" (that click is refused by the tools unless your
+desired action is accept-all).
+
+## Requirements
+
+- Node.js 20+ and pnpm (only to build)
+- A Chromium-based browser
+- An LLM endpoint: local vLLM/Ollama/LM Studio, or any OpenAI-compatible cloud API
+
+## Build
+
+```sh
+pnpm install
+pnpm build        # outputs the loadable extension to dist/
+```
+
+## Install in Chrome
+
+1. Open `chrome://extensions` in your address bar.
+2. Turn on **Developer mode** (toggle in the top-right corner).
+3. Click **Load unpacked** and select the `dist/` folder of this project.
+4. Pin the extension to the toolbar (puzzle-piece icon → pin next to "Cookie Consent Agent").
+
+## Using it day to day
+
+The agent runs automatically shortly after each page loads (when **Enabled** is checked). Click
+the toolbar icon to open the popup:
+
+- **Enabled (runs on pages you visit)** — global on/off switch.
+- **Desired action** — what the agent should aim for:
+  - `Reject non-essential (recommended)` — default
+  - `Accept only necessary`
+  - `Accept all`
+  - `Do nothing (report only)`
+- **Run on this page** — trigger a run right now instead of waiting for the next load.
+- **LLM backend** — Base URL, API key (optional for local endpoints), Model. Defaults ship
+  pointed at the local vLLM endpoint; edit for Ollama (`http://localhost:11434/v1`), LM Studio
+  (`http://localhost:1234/v1`), or cloud APIs. Settings are stored in your browser only.
+- **Agent runs** — the last 25 runs. Expand any run to see the full trace: per iteration, the
+  agent's **thought**, the **tool call** (name + args), and the **tool result** — including how
+  many messages were resent in that query. Errors appear as messages the agent recovered from.
+- **Export runs (JSON)** — download every stored run as a JSON file (the complete-flow audit
+  artifact). **Clear log** empties it.
+
+## How the agent works
+
+Per banner, the agent loops (max 6 iterations, natural runs are 3–4 calls):
+
+1. `observe_page` — a numbered list of visible interactive elements in consent-looking containers.
+2. Reasoning + a tool call — the model replies with strict JSON:
+   `{"thought": "...", "tool": "...", "args": {...}}`.
+3. `click_element` / `set_checkbox` — act on snapshot indices only (no free-form selectors).
+4. `verify_dismissed` — is the consent UI gone?
+5. `finish` — record `handled` / `unhandled` / `failed` with a reason.
+
+Every query resends the **full conversation history** (system prompt, task, and all past
+assistant responses + tool results). Tool failures never crash the loop: an error string goes
+back into the conversation as a normal tool result and the model gets another turn. Unparseable
+model output gets one corrective retry. The whole history of a run is what the popup trace and
+the JSON export show.
+
+### Constraint mapping (assignment rubric)
+
+| #   | Constraint                                                                    | Where satisfied                                                                                                  |
+| --- | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| 1   | LLM called multiple times in a loop; every query carries all past interaction | `src/content/agent.ts` resends the full `history` array each call; each logged step records `historyMessages`    |
+| 2   | Show the reasoning chain; display each tool call and result                   | `thought` field on every step; popup "Agent runs" trace renders thought + call + result per iteration            |
+| 3   | At least 3 custom tool functions fitting the use case                         | Five: `observe_page`, `click_element`, `set_checkbox`, `verify_dismissed`, `finish` (`src/content/tools.ts`)     |
+| 4   | Each tool: clear name, described schema, helpful error message                | Tool registry: name + args schema + typed, actionable error strings (§4 of `docs/agentic-consent-agent-plan.md`) |
+| 5   | Keep things very simple                                                       | ~13 source files, one ReAct-JSON protocol, one OpenAI-compatible client, no frameworks                           |
+| +   | ≥3 loops, max 6 iterations                                                    | Cap = 6; the natural happy path (observe → act → verify → finish) is 3–4 calls                                   |
+| +   | Complete log of all interactions                                              | Per-run step log in `chrome.storage.local`, popup trace + JSON export                                            |
+| +   | Local LLM or cloud API, configurable                                          | One OpenAI-compatible client; Base URL / API key / Model in the popup                                            |
+
+## Development
+
+```sh
+pnpm test          # 84 unit tests (vitest + jsdom; scripted fake LLM — no network)
+pnpm typecheck     # tsc --noEmit
+pnpm lint          # eslint
+pnpm format        # prettier --write
+pnpm build         # esbuild bundles -> dist/ (unminified, IIFE)
+```
+
+Source layout: `src/shared/` (types, config, storage, LLM client), `src/content/` (agent loop,
+snapshot, tools, DOM helpers, bootstrap), `src/background/` (service-worker LLM proxy),
+`src/popup/` (settings + trace viewer), `test/` (unit tests + fake LLM helper),
+`docs/agentic-consent-agent-plan.md` (the full plan).
+
+## Known limitations
+
+- **Main frame only.** Banners inside cross-origin iframes are not seen (content script runs in
+  the top frame).
+- **Late banners.** The auto-run fires ~1.2s after load; a banner injected much later is missed
+  until you use "Run on this page" or reload.
+- **No deterministic fallback.** If the LLM endpoint is down or the model misbehaves, the run
+  logs `failed`/`unhandled` and the banner stays. That is the honest behavior by design.
+- **Iteration cap.** Complex preference flows longer than 6 steps end as `failed` with the
+  trace showing where it stalled.
+- **Privacy.** Page observations (banner text + button labels) are sent to your configured LLM
+  endpoint. The default is a local endpoint; a cloud endpoint means that data leaves your
+  machine. API keys are stored in `chrome.storage.local` in your browser.

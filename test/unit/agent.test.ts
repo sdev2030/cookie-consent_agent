@@ -1,0 +1,236 @@
+import { describe, expect, it } from 'vitest';
+import { createFakeLlm } from '../helpers/fake-llm';
+import {
+  RESULT_MAX,
+  buildSystemPrompt,
+  createAgent,
+  parseStepResponse,
+} from '../../src/content/agent';
+import type { AgentStep } from '../../src/shared/types';
+
+const BANNER = `
+  <div id="cookie-banner" class="consent-container">
+    <button>Reject all</button>
+    <button>Accept all</button>
+  </div>`;
+
+const mount = (html: string): Document => {
+  document.body.innerHTML = html;
+  return document;
+};
+
+const step = (thought: string, tool: string, args: unknown): string =>
+  JSON.stringify({ thought, tool, args });
+
+const makeAgent = (
+  doc: Document,
+  llm: ReturnType<typeof createFakeLlm>['chat'],
+  opts: { maxIterations?: number; onStep?: (s: AgentStep) => void } = {},
+) =>
+  createAgent({
+    doc,
+    domain: 'example.com',
+    action: 'reject',
+    maxIterations: opts.maxIterations ?? 6,
+    chat: llm,
+    onStep: opts.onStep,
+  });
+
+describe('parseStepResponse', () => {
+  it('parses a clean JSON object', () => {
+    const p = parseStepResponse('{"thought":"look","tool":"observe_page","args":{}}');
+    expect(p).toEqual({ thought: 'look', tool: 'observe_page', args: {} });
+  });
+
+  it('parses JSON wrapped in code fences and prose', () => {
+    const raw =
+      'Sure!\n```json\n{"thought":"x","tool":"finish","args":{"outcome":"handled","reason":"r"}}\n```\nDone.';
+    const p = parseStepResponse(raw);
+    expect(p?.tool).toBe('finish');
+    expect(p?.args).toEqual({ outcome: 'handled', reason: 'r' });
+  });
+
+  it('defaults missing thought to empty and missing args to {}', () => {
+    const p = parseStepResponse('{"tool":"observe_page"}');
+    expect(p).toEqual({ thought: '', tool: 'observe_page', args: {} });
+  });
+
+  it('returns null for non-JSON and for JSON without a tool string', () => {
+    expect(parseStepResponse('I will click the reject button now')).toBeNull();
+    expect(parseStepResponse('{"thought":"x"}')).toBeNull();
+    expect(parseStepResponse('[1,2,3]')).toBeNull();
+  });
+});
+
+describe('buildSystemPrompt', () => {
+  it('lists every tool, the JSON contract, and the desired action', () => {
+    const p = buildSystemPrompt('reject');
+    for (const name of [
+      'observe_page',
+      'click_element',
+      'set_checkbox',
+      'verify_dismissed',
+      'finish',
+    ]) {
+      expect(p).toContain(name);
+    }
+    expect(p).toContain('JSON');
+    expect(p).toContain('reject non-essential');
+    expect(p).toContain('Accept all');
+  });
+});
+
+describe('agent loop', () => {
+  it('resends the full history on every call and logs every step (constraints 1+2)', async () => {
+    const doc = mount(BANNER);
+    const llm = createFakeLlm([
+      step('I see a banner', 'observe_page', {}),
+      step('Reject all is index 0', 'click_element', { index: 0 }),
+      step('Verify it went away', 'verify_dismissed', {}),
+      step('Banner is gone', 'finish', { outcome: 'handled', reason: 'clicked Reject all' }),
+    ]);
+    const result = await makeAgent(doc, llm.chat).run();
+
+    expect(result.outcome).toBe('handled');
+    expect(result.reason).toBe('clicked Reject all');
+    expect(result.steps).toHaveLength(4);
+    // Full-history evidence: 2, 4, 6, 8 messages on calls 1..4.
+    expect(llm.calls.map((c) => c.length)).toEqual([2, 4, 6, 8]);
+    expect(result.steps.map((s) => s.historyMessages)).toEqual([2, 4, 6, 8]);
+    // Every step carries thought + tool + result (constraint 2).
+    expect(result.steps[0].thought).toBe('I see a banner');
+    expect(result.steps[1].tool).toBe('click_element');
+    expect(result.steps[1].result).toContain('Reject all');
+    for (const s of result.steps) {
+      expect(typeof s.durationMs).toBe('number');
+      expect(s.rawResponseChars).toBeGreaterThan(0);
+      expect(s.iteration).toBeGreaterThanOrEqual(1);
+    }
+  });
+
+  it('sends the task message with domain and desired action', async () => {
+    const doc = mount(BANNER);
+    const llm = createFakeLlm([
+      step('done', 'finish', { outcome: 'unhandled', reason: 'no banner' }),
+    ]);
+    await makeAgent(doc, llm.chat).run();
+    expect(llm.calls[0][0].role).toBe('system');
+    expect(llm.calls[0][1].content).toContain('example.com');
+    expect(llm.calls[0][1].content).toContain('reject non-essential');
+  });
+
+  it('stops at the iteration cap without finish (max 6)', async () => {
+    const doc = mount(BANNER);
+    const observe = step('keep looking', 'observe_page', {});
+    const llm = createFakeLlm(Array.from({ length: 6 }, () => observe));
+    const result = await makeAgent(doc, llm.chat).run();
+    expect(result.outcome).toBe('failed');
+    expect(result.reason).toContain('iteration cap (6)');
+    expect(llm.calls).toHaveLength(6);
+    expect(result.steps).toHaveLength(6);
+  });
+
+  it('honours a lower maxIterations from config', async () => {
+    const doc = mount(BANNER);
+    const observe = step('keep looking', 'observe_page', {});
+    const llm = createFakeLlm(Array.from({ length: 6 }, () => observe));
+    const result = await makeAgent(doc, llm.chat, { maxIterations: 3 }).run();
+    expect(llm.calls).toHaveLength(3);
+    expect(result.reason).toContain('iteration cap (3)');
+  });
+
+  it('gives a parse failure a corrective message and another turn', async () => {
+    const doc = mount(BANNER);
+    const llm = createFakeLlm([
+      'I will now click the reject button', // not JSON
+      step('ok now', 'observe_page', {}),
+      step('done', 'finish', { outcome: 'handled', reason: 'r' }),
+    ]);
+    const result = await makeAgent(doc, llm.chat).run();
+    expect(result.outcome).toBe('handled');
+    expect(result.steps).toHaveLength(3);
+    expect(result.steps[0].tool).toBe('<parse-error>');
+    // The corrective instruction is in the history of call 2 (4 messages: system, task, raw, corrective).
+    expect(llm.calls[1][3].content).toContain('not valid JSON');
+  });
+
+  it('turns an unknown-tool call into an error message the model can react to', async () => {
+    const doc = mount(BANNER);
+    const llm = createFakeLlm([
+      step('use jetpack', 'fly', {}),
+      step('ok', 'observe_page', {}),
+      step('done', 'finish', { outcome: 'unhandled', reason: 'r' }),
+    ]);
+    const result = await makeAgent(doc, llm.chat).run();
+    expect(result.steps[0].result).toContain('unknown tool "fly"');
+    expect(result.outcome).toBe('unhandled');
+  });
+
+  it('Part-6: a tool error does not crash the loop — the model recovers', async () => {
+    const doc = mount(BANNER);
+    const llm = createFakeLlm([
+      step('click blindly', 'click_element', { index: 0 }), // no snapshot yet -> error
+      step('observe first', 'observe_page', {}),
+      step('now click', 'click_element', { index: 0 }),
+      step('done', 'finish', { outcome: 'handled', reason: 'r' }),
+    ]);
+    const result = await makeAgent(doc, llm.chat).run();
+    expect(result.steps[0].result).toBe(
+      'Error: no snapshot recorded yet — call observe_page first.',
+    );
+    expect(result.outcome).toBe('handled');
+    expect(result.steps).toHaveLength(4);
+  });
+
+  it('Part-6: an invalid finish gets an error and another turn', async () => {
+    const doc = mount(BANNER);
+    const llm = createFakeLlm([
+      step('done-ish', 'finish', { outcome: 'maybe', reason: 'x' }),
+      step('really done', 'finish', { outcome: 'failed', reason: 'gave up' }),
+    ]);
+    const result = await makeAgent(doc, llm.chat).run();
+    expect(result.steps[0].result).toContain('finish outcome must be one of');
+    expect(result.outcome).toBe('failed');
+    expect(result.reason).toBe('gave up');
+  });
+
+  it('an LLM transport failure ends the run as failed without crashing', async () => {
+    const doc = mount(BANNER);
+    const result = await makeAgent(doc, async () => {
+      throw new Error('ECONNREFUSED');
+    }).run();
+    expect(result.outcome).toBe('failed');
+    expect(result.reason).toContain('llm-call-failed');
+    expect(result.reason).toContain('ECONNREFUSED');
+    expect(result.steps).toHaveLength(1);
+    expect(result.steps[0].tool).toBe('<llm-error>');
+  });
+
+  it('truncates oversized step results to RESULT_MAX', async () => {
+    const buttons = Array.from(
+      { length: 30 },
+      (_, i) => `<button>${'y'.repeat(80)}${i}</button>`,
+    ).join('');
+    const doc = mount(`<div id="cookie-banner" class="consent">${buttons}</div>`);
+    const llm = createFakeLlm([
+      step('big banner', 'observe_page', {}),
+      step('done', 'finish', { outcome: 'unhandled', reason: 'r' }),
+    ]);
+    const result = await makeAgent(doc, llm.chat).run();
+    expect(result.steps[0].result.length).toBeLessThanOrEqual(RESULT_MAX);
+    expect(result.steps[0].result.length).toBeGreaterThan(RESULT_MAX - 50);
+  });
+
+  it('fires onStep once per step with the logged shape', async () => {
+    const doc = mount(BANNER);
+    const seen: AgentStep[] = [];
+    const llm = createFakeLlm([
+      step('a', 'observe_page', {}),
+      step('b', 'finish', { outcome: 'handled', reason: 'r' }),
+    ]);
+    const result = await makeAgent(doc, llm.chat, { onStep: (s) => seen.push(s) }).run();
+    expect(seen).toHaveLength(2);
+    expect(seen.map((s) => s.tool)).toEqual(['observe_page', 'finish']);
+    expect(result.steps).toEqual(seen);
+  });
+});
