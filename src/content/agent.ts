@@ -93,6 +93,8 @@ export interface AgentResult {
   outcome: RunOutcome;
   reason: string;
   steps: AgentStep[];
+  /** The first query's content (system prompt + task), for the run log. */
+  initialMessages: ChatMessage[];
 }
 
 export function createAgent(deps: AgentDeps) {
@@ -110,6 +112,7 @@ export function createAgent(deps: AgentDeps) {
         content: `Handle the cookie consent banner on ${deps.domain}. Desired action: ${ACTION_LABELS[deps.action]}.`,
       },
     ];
+    const initialMessages: ChatMessage[] = history.slice();
     const steps: AgentStep[] = [];
     const cap = Math.max(1, Math.min(deps.maxIterations, MAX_ITERATIONS));
 
@@ -137,7 +140,7 @@ export function createAgent(deps: AgentDeps) {
           historyMessages: sent,
           rawResponseChars: 0,
         });
-        return { outcome: 'failed', reason: `llm-call-failed: ${msg}`, steps };
+        return { outcome: 'failed', reason: `llm-call-failed: ${msg}`, steps, initialMessages };
       }
 
       const chars = raw.length;
@@ -161,6 +164,7 @@ export function createAgent(deps: AgentDeps) {
           durationMs: Date.now() - startedAt,
           historyMessages: sent,
           rawResponseChars: chars,
+          raw,
         });
         continue;
       }
@@ -180,6 +184,7 @@ export function createAgent(deps: AgentDeps) {
         durationMs: Date.now() - startedAt,
         historyMessages: sent,
         rawResponseChars: chars,
+        raw,
       });
       history.push({
         role: 'user',
@@ -188,11 +193,16 @@ export function createAgent(deps: AgentDeps) {
 
       if (parsed.tool === 'finish' && outcome.ok) {
         const a = parsed.args as { outcome: RunOutcome; reason: string };
-        return { outcome: a.outcome, reason: a.reason, steps };
+        return { outcome: a.outcome, reason: a.reason, steps, initialMessages };
       }
     }
 
-    return { outcome: 'failed', reason: `iteration cap (${cap}) reached without finish`, steps };
+    return {
+      outcome: 'failed',
+      reason: `iteration cap (${cap}) reached without finish`,
+      steps,
+      initialMessages,
+    };
   }
 
   return { run };

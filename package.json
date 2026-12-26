@@ -1,6 +1,6 @@
 {
   "name": "cookie-consent-agent",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "type": "module",
   "description": "Chrome extension where an LLM agent handles cookie consent banners with a visible reasoning trace: observe, reason, act, verify — up to 6 iterations, every step logged. Backend configurable: local vLLM/Ollama or any OpenAI-compatible cloud API.",

@@ -40,10 +40,12 @@ describe.skipIf(!LIVE)('live agent smoke (LIVE_QA=1)', () => {
       {
         outcome: result.outcome,
         reason: result.reason,
+        initialMessages: result.initialMessages,
         steps: result.steps.map((s) => ({
           iteration: s.iteration,
           tool: s.tool,
           thought: s.thought.slice(0, 120),
+          raw: s.raw,
           result: s.result.slice(0, 160),
           historyMessages: s.historyMessages,
           durationMs: s.durationMs,

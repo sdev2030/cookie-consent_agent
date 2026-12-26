@@ -85,10 +85,13 @@ the toolbar icon to open the popup:
   pointed at the local vLLM endpoint; edit for Ollama (`http://localhost:11434/v1`), LM Studio
   (`http://localhost:1234/v1`), or cloud APIs. Settings are stored in your browser only.
 - **Agent runs** — the last 25 runs. Expand any run to see the full trace: per iteration, the
-  agent's **thought**, the **tool call** (name + args), and the **tool result** — including how
-  many messages were resent in that query. Errors appear as messages the agent recovered from.
+  agent's **thought**, the model's **verbatim raw response**, the **tool call** (name + args),
+  and the **tool result** — including how many messages were resent in that query. Errors
+  appear as messages the agent recovered from.
 - **Export runs (JSON)** — download every stored run as a JSON file (the complete-flow audit
-  artifact). **Clear log** empties it. **Refresh** re-reads the log without reopening the popup.
+  artifact): each run carries its `initialMessages` (the exact system prompt + task of the
+  first query) and every step's `raw` response, so any query's full content is reconstructable.
+  **Clear log** empties it. **Refresh** re-reads the log without reopening the popup.
 
 A note on repeated testing: once the agent (or you) has answered a site's consent prompt, the
 site stores that choice — reloads then legitimately finish `unhandled` with a `no-banner:`

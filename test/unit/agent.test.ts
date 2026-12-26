@@ -204,6 +204,7 @@ describe('agent loop', () => {
     expect(result.reason).toContain('ECONNREFUSED');
     expect(result.steps).toHaveLength(1);
     expect(result.steps[0].tool).toBe('<llm-error>');
+    expect(result.steps[0].raw).toBeUndefined(); // no response ever arrived
   });
 
   it('truncates oversized step results to RESULT_MAX', async () => {
@@ -232,5 +233,35 @@ describe('agent loop', () => {
     expect(seen).toHaveLength(2);
     expect(seen.map((s) => s.tool)).toEqual(['observe_page', 'finish']);
     expect(result.steps).toEqual(seen);
+  });
+
+  it('logs the verbatim raw model response on every step', async () => {
+    const doc = mount(BANNER);
+    const responses = [
+      step('I see a banner', 'observe_page', {}),
+      step('done', 'finish', { outcome: 'handled', reason: 'r' }),
+    ];
+    const llm = createFakeLlm(responses);
+    const result = await makeAgent(doc, llm.chat).run();
+    expect(result.steps.map((s) => s.raw)).toEqual(responses);
+  });
+
+  it('records the invalid raw text on a parse-error step', async () => {
+    const doc = mount(BANNER);
+    const bad = 'I will now click the reject button';
+    const llm = createFakeLlm([bad, step('ok', 'finish', { outcome: 'handled', reason: 'r' })]);
+    const result = await makeAgent(doc, llm.chat).run();
+    expect(result.steps[0].tool).toBe('<parse-error>');
+    expect(result.steps[0].raw).toBe(bad);
+  });
+
+  it('exposes the initial messages (system + task) matching the first query', async () => {
+    const doc = mount(BANNER);
+    const llm = createFakeLlm([step('done', 'finish', { outcome: 'unhandled', reason: 'r' })]);
+    const result = await makeAgent(doc, llm.chat).run();
+    expect(result.initialMessages).toHaveLength(2);
+    expect(result.initialMessages?.[0].role).toBe('system');
+    expect(result.initialMessages?.[1].content).toContain('example.com');
+    expect(llm.calls[0].slice(0, 2)).toEqual(result.initialMessages);
   });
 });

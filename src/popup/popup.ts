@@ -47,7 +47,14 @@ function stepBlock(step: AgentStep): HTMLElement {
   meta.className = 'meta';
   meta.textContent = `${step.durationMs} ms`;
 
-  div.append(head, thought, call, result, meta);
+  const parts: HTMLElement[] = [head, thought];
+  if (step.raw) {
+    const raw = document.createElement('pre');
+    raw.textContent = `raw model response: ${step.raw}`;
+    parts.push(raw);
+  }
+  parts.push(call, result, meta);
+  div.append(...parts);
   return div;
 }
 

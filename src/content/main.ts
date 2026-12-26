@@ -73,6 +73,7 @@ async function runAgent(trigger: RunTrigger = 'auto'): Promise<void> {
     run.outcome = result.outcome;
     run.finishReason = result.reason;
     run.steps = result.steps;
+    run.initialMessages = result.initialMessages;
   } catch (e) {
     run.outcome = 'failed';
     run.finishReason = e instanceof Error ? e.message : String(e);

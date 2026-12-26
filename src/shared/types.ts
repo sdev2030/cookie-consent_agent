@@ -60,6 +60,8 @@ export interface AgentStep {
   durationMs: number;
   historyMessages: number; // messages resent in the query that produced this step
   rawResponseChars: number;
+  /** The model's verbatim response for this step (absent when none arrived). */
+  raw?: string;
 }
 
 export interface RunLog {
@@ -71,5 +73,7 @@ export interface RunLog {
   startedAt: number;
   outcome: RunOutcome | 'running';
   finishReason?: string;
+  /** System prompt + task: the exact content of the first query (constraint 1). */
+  initialMessages?: ChatMessage[];
   steps: AgentStep[];
 }
