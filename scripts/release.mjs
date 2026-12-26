@@ -1,0 +1,103 @@
+// Release script: validate, build, and package the extension for distribution.
+// Usage: pnpm release
+// Output: releases/cookie-consent-agent-v<version>.zip
+//   - cookie-consent-agent/  (the loadable extension, from dist/)
+//   - INSTALL.txt            (plain-language steps for regular users)
+
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { cpSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const FOLDER = 'cookie-consent-agent';
+const run = (cmd, args, opts = {}) =>
+  execFileSync(cmd, args, { cwd: root, stdio: 'inherit', ...opts });
+
+const manifest = JSON.parse(readFileSync(join(root, 'manifest.json'), 'utf8'));
+const releasesDir = join(root, 'releases');
+const zipPath = join(releasesDir, `${FOLDER}-v${manifest.version}.zip`);
+const stageDir = join(releasesDir, '.stage');
+
+// 1. Validate + build. Fail fast before packaging anything.
+for (const task of ['typecheck', 'lint', 'format:check', 'test', 'build']) {
+  console.log(`\n==> pnpm ${task}`);
+  run('pnpm', [task]);
+}
+
+// 2. Stage: extension files under cookie-consent-agent/ + INSTALL.txt at zip root.
+rmSync(stageDir, { recursive: true, force: true });
+mkdirSync(join(stageDir, FOLDER), { recursive: true });
+cpSync(join(root, 'dist'), join(stageDir, FOLDER), { recursive: true });
+writeFileSync(join(stageDir, 'INSTALL.txt'), installGuide(manifest.version));
+
+// 3. Zip. Delete any stale archive first: `zip -r` appends to existing files.
+try {
+  execFileSync('zip', ['--version'], { stdio: 'ignore' });
+} catch {
+  console.error(
+    'release: the `zip` command was not found. Install it (e.g. apt install zip) and retry.',
+  );
+  process.exit(1);
+}
+rmSync(zipPath, { force: true });
+run('zip', ['-r', zipPath, FOLDER, 'INSTALL.txt'], { cwd: stageDir });
+
+// 4. Clean up and report.
+rmSync(stageDir, { recursive: true, force: true });
+const sha256 = createHash('sha256').update(readFileSync(zipPath)).digest('hex');
+const kb = (statSync(zipPath).size / 1024).toFixed(1);
+console.log(`\nrelease ready: ${zipPath} (${kb} KB)`);
+console.log(`sha256: ${sha256}`);
+
+function installGuide(version) {
+  return `Cookie Consent Agent v${version} — Installation Guide
+=====================================================
+
+What you need: Chrome (or Brave, Edge, Vivaldi — any Chromium browser)
+and an LLM server the extension can talk to (see "LLM backend" below).
+Time needed: about 2 minutes. No technical knowledge required.
+
+1. Unzip this archive. You will see a "${FOLDER}" folder
+   and this INSTALL.txt.
+2. Open Chrome and type chrome://extensions in the address bar,
+   then press Enter.
+3. Turn on "Developer mode" — the switch in the top-right corner.
+4. Click the "Load unpacked" button (top-left) and choose the
+   "${FOLDER}" folder.
+5. Done. The agent runs automatically on pages you visit. Click the
+   extension's toolbar icon (puzzle-piece menu) to open its settings
+   and to watch the full trace of every run: what the agent thought,
+   which buttons it clicked, and what it verified.
+
+LLM backend (important):
+- This extension thinks with an LLM instead of hardcoded rules. Out of
+  the box it points at http://localhost:18400/v1 — a local vLLM server
+  serving the model "qwen4-35b". If that server is running on the same
+  computer as your browser, everything works with no setup.
+- On a different computer? Open the extension's popup and change
+  "Base URL" (and "Model", if your server serves a different one) to
+  your LLM endpoint. Examples:
+    http://<server-ip>:18400/v1    a vLLM server on your network
+    http://localhost:11434/v1      Ollama
+    http://localhost:1234/v1       LM Studio
+  Any OpenAI-compatible endpoint works. Cloud APIs need an API key —
+  paste it into the popup's "API key" field.
+- Your settings are stored only in your browser.
+
+Good to know:
+- Chrome may show a "Developer mode extensions" warning when it
+  starts. Click "Cancel"; it is normal for extensions loaded this
+  way and does not affect the extension.
+- Privacy: the extension sends cookie-banner text (button labels and
+  container hints) to your configured LLM endpoint and nowhere else.
+  With a local endpoint, nothing leaves your machine.
+- If the LLM server is unreachable, the run is logged as "failed" in
+  the popup's Agent runs list and the banner is left untouched — the
+  agent never guesses.
+- To update later: remove the old extension in chrome://extensions,
+  then load the new folder the same way.
+- To uninstall: chrome://extensions -> Remove.
+`;
+}

@@ -33,6 +33,39 @@ pnpm build        # outputs the loadable extension to dist/
 2. Turn on **Developer mode** (toggle in the top-right corner).
 3. Click **Load unpacked** and select the `dist/` folder of this project.
 4. Pin the extension to the toolbar (puzzle-piece icon → pin next to "Cookie Consent Agent").
+5. If the default LLM endpoint (`http://localhost:18400/v1`) is not running on that machine,
+   open the popup and set **Base URL** / **Model** to your endpoint (see below).
+
+### For regular users (prebuilt zip — no build tools needed)
+
+The maintainer runs `pnpm release` to produce
+`releases/cookie-consent-agent-v<version>.zip`, then shares that single file.
+
+The recipient needs only a Chromium-based browser and an LLM endpoint:
+
+1. Unzip the archive — a `cookie-consent-agent` folder and `INSTALL.txt` appear.
+2. Open `chrome://extensions` and turn on **Developer mode** (top-right).
+3. Click **Load unpacked** and select the `cookie-consent-agent` folder.
+4. If the default LLM endpoint is not reachable from that machine, open the popup and set
+   **Base URL** / **Model** (examples are in `INSTALL.txt`: a vLLM server on your network,
+   Ollama, LM Studio, or any OpenAI-compatible cloud API with a key).
+
+`INSTALL.txt` inside the zip repeats these steps for the recipient.
+
+## LLM backend
+
+The agent needs an LLM endpoint — any OpenAI-compatible chat-completions server:
+
+| Backend        | Base URL example            | Notes                                                           |
+| -------------- | --------------------------- | --------------------------------------------------------------- |
+| vLLM (default) | `http://localhost:18400/v1` | ships as default; serves `qwen4-35b`, no key                    |
+| Ollama         | `http://localhost:11434/v1` | any chat model; no key                                          |
+| LM Studio      | `http://localhost:1234/v1`  | no key                                                          |
+| Cloud API      | `https://api.openai.com/v1` | set **Model** + **API key**; key is stored only in your browser |
+
+From another machine on the LAN, use the server's IP (e.g. `http://<server-ip>:18400/v1`).
+If the endpoint is unreachable, runs log as `failed` in the popup and banners are left
+untouched — the agent never guesses.
 
 ## Using it day to day
 
@@ -99,6 +132,23 @@ Source layout: `src/shared/` (types, config, storage, LLM client), `src/content/
 snapshot, tools, DOM helpers, bootstrap), `src/background/` (service-worker LLM proxy),
 `src/popup/` (settings + trace viewer), `test/` (unit tests + fake LLM helper),
 `docs/agentic-consent-agent-plan.md` (the full plan).
+
+### Releases
+
+`pnpm release` is the one-command release path: it runs the full validation chain
+(typecheck → lint → format:check → test → build), then packages `dist/` into
+`releases/cookie-consent-agent-v<version>.zip` — extension files under a
+`cookie-consent-agent/` folder plus a plain-language `INSTALL.txt` for the recipient —
+and prints the SHA-256. Requires the `zip` command on PATH.
+
+Before releasing: bump `version` in `manifest.json` (and `package.json` to match).
+
+### Live QA
+
+`LIVE_QA=1 pnpm exec vitest run test/live/agent-live.test.ts` runs the real agent loop
+(real LLM client + tools, no mocks) against the configured endpoint with a synthetic fixture
+banner, and writes the full trace to `qa-trace.json` (gitignored). Skipped in normal offline
+test runs.
 
 ## Known limitations
 
