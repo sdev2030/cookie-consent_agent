@@ -192,7 +192,7 @@ A single OpenAI-compatible chat-completions client — the simplest thing that c
 
 ```ts
 interface LlmConfig {
-  baseUrl: string; // e.g. http://localhost:18400/v1 (DGX Spark vLLM) or https://api.openai.com/v1
+  baseUrl: string; // e.g. http://10.0.0.245:18400/v1 (DGX Spark vLLM, LAN) or https://api.openai.com/v1
   apiKey?: string; // optional for local endpoints
   model: string; // e.g. qwen4-35b, llama3.1, gpt-4o-mini
   maxIterations: number; // default 6
@@ -205,15 +205,16 @@ interface LlmConfig {
   latency and noise to strict-JSON ReAct responses; "low" is a native template level that passes
   through the serving stack's effort map untouched, and the protocol's explicit `thought` field is
   the reasoning of record anyway.
-- **Local presets (primary: the DGX Spark vLLM stack):** `http://localhost:18400/v1`, model
+- **Local presets (primary: the DGX Spark vLLM stack):** `http://10.0.0.245:18400/v1`, model
   `qwen4-35b` — the same vLLM/OpenAI-compatible server that powers the assistant session this
   plan was drafted in (container `qwen4-vllm`, verified healthy 2026-12-25, no API key needed).
   This is the default; **no separate Ollama required**. Portable fallbacks: Ollama
   (`http://localhost:11434/v1`), LM Studio (`http://localhost:1234/v1`), or any
   OpenAI-compatible endpoint. No CORS pain: the SW does the fetch (§2), and
   `host_permissions: <all_urls>` covers localhost and LAN IPs alike.
-- **Reachability:** `localhost` assumes Chrome runs on the DGX Spark itself; from another machine
-  on the LAN, use the Spark's IP (`http://<spark-ip>:18400/v1` — vLLM binds 0.0.0.0).
+- **Reachability:** the default is the Spark's LAN IP (`http://10.0.0.245:18400/v1`; vLLM binds
+  0.0.0.0), so it works from the Spark itself and from any machine on the network. If the
+  DHCP-assigned IP changes, edit Base URL in the popup.
 - **Shared-server caveat:** on the Spark this endpoint also serves the Hermes assistant session;
   agent QA traffic shares the GPU with chat (fine — vLLM batches), but stopping or swapping the
   serving container mid-QA makes runs fail (logged as `failed`, not a code bug).
@@ -341,6 +342,6 @@ demonstrable.
 2. Real repo name + whether it should be public (it will contain an LLM-config popup; no secrets
    ship, but decide before pushing).
 3. ~~Which local endpoint to preset as default~~ — resolved 2026-12-25: the DGX Spark vLLM
-   endpoint (`http://localhost:18400/v1`, model `qwen4-35b`, no key) is the primary local preset
+   endpoint (`http://10.0.0.245:18400/v1`, model `qwen4-35b`, no key) is the primary local preset
    (§5); Ollama/LM Studio remain portable fallbacks.
 4. Whether live-QA screenshots belong in the repo (old repo committed `qa-screenshots/`).

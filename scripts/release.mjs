@@ -73,12 +73,12 @@ Time needed: about 2 minutes. No technical knowledge required.
 
 LLM backend (important):
 - This extension thinks with an LLM instead of hardcoded rules. Out of
-  the box it points at http://localhost:18400/v1 — a local vLLM server
-  serving the model "qwen4-35b". If that server is running on the same
-  computer as your browser, everything works with no setup.
-- On a different computer? Open the extension's popup and change
-  "Base URL" (and "Model", if your server serves a different one) to
-  your LLM endpoint. Examples:
+  the box it points at http://10.0.0.245:18400/v1 — the maintainer's
+  vLLM server serving the model "qwen4-35b". On any machine on that
+  local network, everything works with no setup.
+- Off that network (or if the server's address changed)? Open the
+  extension's popup and change "Base URL" (and "Model", if your server
+  serves a different one) to your LLM endpoint. Examples:
     http://<server-ip>:18400/v1    a vLLM server on your network
     http://localhost:11434/v1      Ollama
     http://localhost:1234/v1       LM Studio

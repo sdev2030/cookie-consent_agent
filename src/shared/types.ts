@@ -4,7 +4,7 @@ export type ConsentAction = 'reject' | 'accept-necessary' | 'accept-all' | 'none
 export type RunOutcome = 'handled' | 'unhandled' | 'failed';
 
 export interface LlmConfig {
-  /** OpenAI-compatible base URL, e.g. http://localhost:18400/v1 (vLLM) or https://api.openai.com/v1 */
+  /** OpenAI-compatible base URL, e.g. http://10.0.0.245:18400/v1 (LAN vLLM) or https://api.openai.com/v1 */
   baseUrl: string;
   apiKey?: string;
   model: string;

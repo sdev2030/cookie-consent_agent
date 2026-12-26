@@ -7,7 +7,8 @@ completely, so you can see exactly what the agent thought, called, and got back.
 
 There is **no deterministic detection logic** in this repo: no selector rules, no CMP API hooks,
 no phrase heuristics. The LLM is the only brain. The backend is configurable — by default it
-points at a local vLLM endpoint (`http://localhost:18400/v1`, model `qwen4-35b`), and any
+points at the maintainer's vLLM endpoint on the local network (`http://10.0.0.245:18400/v1`,
+model `qwen4-35b`), and any
 OpenAI-compatible local (Ollama, LM Studio) or cloud API works.
 
 If the agent cannot safely handle a banner, it does nothing and logs the run as `unhandled` or
@@ -33,8 +34,9 @@ pnpm build        # outputs the loadable extension to dist/
 2. Turn on **Developer mode** (toggle in the top-right corner).
 3. Click **Load unpacked** and select the `dist/` folder of this project.
 4. Pin the extension to the toolbar (puzzle-piece icon → pin next to "Cookie Consent Agent").
-5. If the default LLM endpoint (`http://localhost:18400/v1`) is not running on that machine,
-   open the popup and set **Base URL** / **Model** to your endpoint (see below).
+5. The default endpoint is the maintainer's vLLM server at `http://10.0.0.245:18400/v1` — it
+   works from any machine on that network with no setup. Off-network (or if the server IP
+   changed), open the popup and set **Base URL** / **Model** to your endpoint (see below).
 
 ### For regular users (prebuilt zip — no build tools needed)
 
@@ -56,16 +58,16 @@ The recipient needs only a Chromium-based browser and an LLM endpoint:
 
 The agent needs an LLM endpoint — any OpenAI-compatible chat-completions server:
 
-| Backend        | Base URL example            | Notes                                                           |
-| -------------- | --------------------------- | --------------------------------------------------------------- |
-| vLLM (default) | `http://localhost:18400/v1` | ships as default; serves `qwen4-35b`, no key                    |
-| Ollama         | `http://localhost:11434/v1` | any chat model; no key                                          |
-| LM Studio      | `http://localhost:1234/v1`  | no key                                                          |
-| Cloud API      | `https://api.openai.com/v1` | set **Model** + **API key**; key is stored only in your browser |
+| Backend        | Base URL example             | Notes                                                                           |
+| -------------- | ---------------------------- | ------------------------------------------------------------------------------- |
+| vLLM (default) | `http://10.0.0.245:18400/v1` | ships as default; serves `qwen4-35b`, no key; works from any machine on the LAN |
+| Ollama         | `http://localhost:11434/v1`  | any chat model; no key                                                          |
+| LM Studio      | `http://localhost:1234/v1`   | no key                                                                          |
+| Cloud API      | `https://api.openai.com/v1`  | set **Model** + **API key**; key is stored only in your browser                 |
 
-From another machine on the LAN, use the server's IP (e.g. `http://<server-ip>:18400/v1`).
-If the endpoint is unreachable, runs log as `failed` in the popup and banners are left
-untouched — the agent never guesses.
+The shipped default is already the server's LAN IP; if it changes (DHCP), update **Base URL**
+in the popup. If the endpoint is unreachable, runs log as `failed` in the popup and banners are
+left untouched — the agent never guesses.
 
 ## Using it day to day
 

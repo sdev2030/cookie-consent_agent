@@ -10,7 +10,11 @@ export const DEFAULT_SETTINGS: Settings = {
   enabled: true,
   defaultAction: 'reject',
   llm: {
-    baseUrl: 'http://localhost:18400/v1',
+    // The maintainer's DGX Spark vLLM server (binds 0.0.0.0:18400), reachable
+    // from any machine on the local network. If the server's DHCP IP changes
+    // or the extension is used off-network, edit Base URL in the popup — this
+    // default is only a starting point.
+    baseUrl: 'http://10.0.0.245:18400/v1',
     model: 'qwen4-35b',
     maxIterations: MAX_ITERATIONS,
   },
