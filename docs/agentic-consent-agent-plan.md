@@ -18,7 +18,7 @@ only brain. The existing repo stays as-is and remains the code-only product.
 | 3   | At least **3 custom tool functions** fitting the use case (cookie consent)                                                                                  | §4: five domain-specific tools — `observe_page`, `click_element`, `set_checkbox`, `verify_dismissed`, `finish`                                                                                                                                |
 | 4   | Each tool: **clear name, described schema, helpful error message**                                                                                          | §4: name + JSON-schema-style arg spec + typed error strings per tool                                                                                                                                                                          |
 | 5   | Keep things **very simple**                                                                                                                                 | §10: ~12 source files, one protocol, one LLM client, no frameworks                                                                                                                                                                            |
-| +   | ≥3 loops per run, **max 6 iterations**                                                                                                                      | §3: cap = 6; natural happy path is 3–4 calls (observe → act → verify → finish), so the minimum is met without artificial padding                                                                                                              |
+| +   | ≥3 loops per run, **max 6 iterations**                                                                                                                      | §3: `minIterations` default 3 (configurable) enforced for non-no-banner finishes; `maxIterations` default 6 (configurable); legitimate plain/no-banner runs may finish in 2 calls (observe_page → finish); normal happy path is 4 calls       |
 | +   | **Complete log of all interactions** showing the complete flow                                                                                              | §6: per-run step log (thought, call, args, result, duration, payload length) stored locally, viewable + exportable as JSON                                                                                                                    |
 | +   | Backend: **local LLM or cloud API, configurable**                                                                                                           | §5: one OpenAI-compatible client; `baseUrl` / `apiKey` / `model` are settings. Primary local preset: the DGX Spark vLLM endpoint serving `qwen4-35b` (the LLM behind this assistant); Ollama/LM Studio as portable fallbacks; cloud supported |
 
@@ -98,11 +98,15 @@ ReAct-style, strict-JSON protocol. Every LLM call resends the **entire** history
 run(domain, action, config):
   history = [systemPrompt(action, toolSchemas), taskMessage(domain)]
   steps   = []
-  for iteration in 1..MAX_ITERATIONS(=6):
+  minIterations = config.minIterations(=3, configurable)
+  for iteration in 1..MAX_ITERATIONS(=6, configurable):
     raw    = await llm.chat(history)                 // FULL history resent every call
     step   = parseStrictJson(raw)                    // {thought, tool, args} — see below
     steps.push(logStep(iteration, step))             // logged BEFORE execution
     if step.tool == "finish":
+      // finish validation rejects handled/unhandled-with-banner/failed until iteration >= minIterations;
+      // only a legitimate no-banner unhandled finish (observation saw no banner + reason "no-banner:")
+      // may end early (observe_page → finish = 2 calls)
       record outcome; return
     result = registry[step.tool].run(step.args)      // DOM action, in-page; errors are values
     history.push(assistantMessage(step))             //   LLM response + tool call
@@ -129,10 +133,12 @@ respond with exactly the JSON object schema"), then count the iteration as faile
 No free-form selector execution, ever — the only way the agent touches the page is through the
 five tools with validated indices.
 
-**Why ≥3 loops happens naturally:** the shortest successful run is observe_page → click_element →
-verify_dismissed → finish = 4 LLM calls. A one-click banner cannot finish in fewer, because the
-agent must observe before acting and verify before finishing. Complex preference flows (open prefs →
-uncheck → save → verify) use iterations 4–6. Cap is 6.
+**Why ≥3 loops happens naturally:** `minIterations` defaults to 3 (configurable alongside
+`maxIterations=6`). Any handled, unhandled-with-banner, or failed finish is rejected before
+iteration 3, so the model keeps iterating; LLM transport errors also retry up to `minIterations`.
+A plain/no-banner page may legitimately finish in 2 calls (observe_page → finish(unhandled,
+"no-banner: ...")). The normal successful click flow is observe_page → click_element →
+verify_dismissed → finish = 4 LLM calls, and complex preference flows use iterations 4–6. Cap is 6.
 
 ---
 
@@ -195,7 +201,8 @@ interface LlmConfig {
   baseUrl: string; // e.g. http://10.0.0.245:18400/v1 (DGX Spark vLLM, LAN) or https://api.openai.com/v1
   apiKey?: string; // optional for local endpoints
   model: string; // e.g. qwen4-35b, llama3.1, gpt-4o-mini
-  maxIterations: number; // default 6
+  maxIterations: number; // default 6, configurable
+  minIterations: number; // default 3, configurable (≤ maxIterations)
 }
 ```
 

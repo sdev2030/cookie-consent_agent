@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { MIN_ITERATIONS } from '../../src/shared/config';
 import type { ConsentAction } from '../../src/shared/types';
 import {
   TOOLS,
@@ -24,13 +25,20 @@ const mount = (html: string): Document => {
 const makeCtx = (
   doc: Document,
   action: ConsentAction = 'reject',
-  opts: { verifyTimeoutMs?: number; verifyPollIntervalMs?: number } = {},
+  opts: {
+    verifyTimeoutMs?: number;
+    verifyPollIntervalMs?: number;
+    iteration?: number;
+    minIterations?: number;
+  } = {},
 ): ToolContext => ({
   doc,
   action,
   state: { observation: null, elements: [], containers: [], verifiedDismissed: null },
   verifyTimeoutMs: opts.verifyTimeoutMs ?? 0,
   verifyPollIntervalMs: opts.verifyPollIntervalMs ?? 10,
+  iteration: opts.iteration ?? MIN_ITERATIONS,
+  minIterations: opts.minIterations ?? MIN_ITERATIONS,
 });
 
 const run = async (name: string, args: unknown, ctx: ToolContext) =>
@@ -436,6 +444,70 @@ describe('finish verification guard', () => {
     expect(u.ok).toBe(true);
     const f = await run('finish', { outcome: 'failed', reason: 'stuck' }, ctx);
     expect(f.ok).toBe(true);
+  });
+
+  it('rejects failed before minIterations', async () => {
+    const out = await run(
+      'finish',
+      { outcome: 'failed', reason: 'stuck early' },
+      makeCtx(mount(BANNER), 'reject', { iteration: 2 }),
+    );
+    expect(out.ok).toBe(false);
+    expect(out.result).toContain('requires at least 3 iterations');
+  });
+
+  it('rejects unhandled before minIterations when a banner was seen', async () => {
+    const doc = mount(BANNER);
+    const ctx = makeCtx(doc, 'reject', { iteration: 2 });
+    await run('observe_page', {}, ctx);
+    const out = await run('finish', { outcome: 'unhandled', reason: 'blocked' }, ctx);
+    expect(out.ok).toBe(false);
+    expect(out.result).toContain('requires at least 3 iterations');
+  });
+
+  it('rejects a no-banner reason early when a banner was observed', async () => {
+    const doc = mount(BANNER);
+    const ctx = makeCtx(doc, 'reject', { iteration: 2 });
+    await run('observe_page', {}, ctx);
+    const out = await run('finish', { outcome: 'unhandled', reason: 'no-banner: none' }, ctx);
+    expect(out.ok).toBe(false);
+    expect(out.result).toContain('requires at least 3 iterations');
+  });
+
+  it('allows a legitimate plain no-banner unhandled finish in 2 iterations', async () => {
+    const doc = mount('<main><h1>Hi</h1></main>');
+    const ctx = makeCtx(doc, 'reject', { iteration: 2 });
+    await run('observe_page', {}, ctx);
+    const out = await run('finish', { outcome: 'unhandled', reason: 'no-banner: none' }, ctx);
+    expect(out.ok).toBe(true);
+    expect(out.result).toBe('finish recorded: unhandled — no-banner: none');
+  });
+
+  it('honours a configured minIterations for early finishes', async () => {
+    const ctx = makeCtx(mount(BANNER), 'reject', { iteration: 3, minIterations: 5 });
+    const early = await run('finish', { outcome: 'failed', reason: 'early' }, ctx);
+    expect(early.ok).toBe(false);
+    expect(early.result).toContain('requires at least 5 iterations');
+    ctx.iteration = 5;
+    const later = await run('finish', { outcome: 'failed', reason: 'later' }, ctx);
+    expect(later.ok).toBe(true);
+    expect(later.result).toBe('finish recorded: failed — later');
+  });
+
+  it('rejects handled before configured minIterations even after verification', async () => {
+    const doc = mount(BANNER);
+    const ctx = makeCtx(doc, 'reject', { iteration: 3, minIterations: 4 });
+    await run('observe_page', {}, ctx);
+    doc.querySelector('#cky-box')!.remove();
+    const verify = await run('verify_dismissed', {}, ctx);
+    expect((verify.result as { dismissed: boolean }).dismissed).toBe(true);
+    const early = await run('finish', { outcome: 'handled', reason: 'gone' }, ctx);
+    expect(early.ok).toBe(false);
+    expect(early.result).toContain('cannot finish handled before 4 iterations');
+    ctx.iteration = 4;
+    const later = await run('finish', { outcome: 'handled', reason: 'gone' }, ctx);
+    expect(later.ok).toBe(true);
+    expect(later.result).toBe('finish recorded: handled — gone');
   });
 });
 

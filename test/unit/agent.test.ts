@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createFakeLlm } from '../helpers/fake-llm';
+import { MIN_ITERATIONS } from '../../src/shared/config';
 import {
   ARGS_MAX,
   RAW_MAX,
@@ -34,13 +35,14 @@ const step = (thought: string, tool: string, args: unknown): string =>
 const makeAgent = (
   doc: Document,
   llm: ReturnType<typeof createFakeLlm>['chat'],
-  opts: { maxIterations?: number; onStep?: (s: AgentStep) => void } = {},
+  opts: { maxIterations?: number; minIterations?: number; onStep?: (s: AgentStep) => void } = {},
 ) =>
   createAgent({
     doc,
     domain: 'example.com',
     action: 'reject',
     maxIterations: opts.maxIterations ?? 6,
+    minIterations: opts.minIterations ?? MIN_ITERATIONS,
     chat: llm,
     onStep: opts.onStep,
   });
@@ -149,6 +151,92 @@ describe('agent loop', () => {
     expect(result.reason).toContain('iteration cap (3)');
   });
 
+  it('allows a plain no-banner page to finish legitimately in two calls', async () => {
+    const doc = mount('<main><h1>Hi</h1></main>');
+    const llm = createFakeLlm([
+      step('look', 'observe_page', {}),
+      step('done', 'finish', { outcome: 'unhandled', reason: 'no-banner: none' }),
+    ]);
+    const result = await makeAgent(doc, llm.chat).run();
+    expect(result.outcome).toBe('unhandled');
+    expect(result.reason).toBe('no-banner: none');
+    expect(result.steps).toHaveLength(2);
+    expect(llm.calls.map((c) => c.length)).toEqual([2, 4]);
+  });
+
+  it('rejects early finish outcomes and keeps iterating until minIterations', async () => {
+    const doc = mount(BANNER);
+    const llm = createFakeLlm([
+      step('first try', 'finish', { outcome: 'failed', reason: 'stuck at one' }),
+      step('second try', 'finish', { outcome: 'failed', reason: 'stuck at two' }),
+      step('after three', 'finish', { outcome: 'failed', reason: 'done after three' }),
+    ]);
+    const result = await makeAgent(doc, llm.chat).run();
+    expect(result.outcome).toBe('failed');
+    expect(result.reason).toBe('done after three');
+    expect(result.steps).toHaveLength(3);
+    expect(result.steps[0].result).toContain('requires at least');
+    expect(result.steps[1].result).toContain('requires at least');
+    expect(result.steps[2].result).toBe('finish recorded: failed — done after three');
+  });
+
+  it('rejects an early unhandled finish when a banner was seen', async () => {
+    const doc = mount(BANNER);
+    const llm = createFakeLlm([
+      step('look', 'observe_page', {}),
+      step('too early', 'finish', { outcome: 'unhandled', reason: 'blocked' }),
+      step('after three', 'finish', { outcome: 'unhandled', reason: 'giving up after three' }),
+    ]);
+    const result = await makeAgent(doc, llm.chat).run();
+    expect(result.outcome).toBe('unhandled');
+    expect(result.reason).toBe('giving up after three');
+    expect(result.steps).toHaveLength(3);
+    expect(result.steps[1].result).toContain('requires at least');
+  });
+
+  it('honours a configured minIterations higher than the default', async () => {
+    const doc = mount(BANNER);
+    const llm = createFakeLlm([
+      step('1', 'finish', { outcome: 'failed', reason: 'first' }),
+      step('2', 'finish', { outcome: 'failed', reason: 'second' }),
+      step('3', 'finish', { outcome: 'failed', reason: 'third' }),
+      step('4', 'finish', { outcome: 'failed', reason: 'fourth' }),
+    ]);
+    const result = await makeAgent(doc, llm.chat, { minIterations: 4 }).run();
+    expect(result.outcome).toBe('failed');
+    expect(result.reason).toBe('fourth');
+    expect(result.steps).toHaveLength(4);
+    expect(result.steps.slice(0, 3).every((s) => s.result.includes('requires at least 4'))).toBe(
+      true,
+    );
+  });
+
+  it('honours a configured minIterations of 1 so an early finish is accepted', async () => {
+    const doc = mount(BANNER);
+    const llm = createFakeLlm([step('1', 'finish', { outcome: 'failed', reason: 'early ok' })]);
+    const result = await makeAgent(doc, llm.chat, { minIterations: 1 }).run();
+    expect(result.outcome).toBe('failed');
+    expect(result.reason).toBe('early ok');
+    expect(result.steps).toHaveLength(1);
+  });
+
+  it('retries a transient LLM failure until minIterations and can still complete', async () => {
+    const doc = mount('<main><h1>Hi</h1></main>');
+    let attempts = 0;
+    const chat = async () => {
+      attempts += 1;
+      if (attempts === 1) throw new Error('temporary outage');
+      if (attempts === 2) return step('look', 'observe_page', {});
+      return step('done', 'finish', { outcome: 'unhandled', reason: 'no-banner: none' });
+    };
+    const result = await makeAgent(doc, chat).run();
+    expect(result.outcome).toBe('unhandled');
+    expect(result.reason).toBe('no-banner: none');
+    expect(result.steps).toHaveLength(3);
+    expect(result.steps[0].tool).toBe('<llm-error>');
+    expect(attempts).toBe(3);
+  });
+
   it('gives a parse failure a corrective message and another turn', async () => {
     const doc = mount(BANNER);
     const llm = createFakeLlm([
@@ -199,25 +287,47 @@ describe('agent loop', () => {
     const doc = mount(BANNER);
     const llm = createFakeLlm([
       step('done-ish', 'finish', { outcome: 'maybe', reason: 'x' }),
+      step('still early', 'finish', { outcome: 'failed', reason: 'too early' }),
       step('really done', 'finish', { outcome: 'failed', reason: 'gave up' }),
     ]);
     const result = await makeAgent(doc, llm.chat).run();
     expect(result.steps[0].result).toContain('finish outcome must be one of');
+    expect(result.steps[1].result).toContain('requires at least');
     expect(result.outcome).toBe('failed');
     expect(result.reason).toBe('gave up');
+    expect(result.steps).toHaveLength(3);
   });
 
-  it('an LLM transport failure ends the run as failed without crashing', async () => {
+  it('an LLM transport failure is retried until minIterations before failing', async () => {
     const doc = mount(BANNER);
+    let attempts = 0;
     const result = await makeAgent(doc, async () => {
+      attempts += 1;
       throw new Error('ECONNREFUSED');
     }).run();
     expect(result.outcome).toBe('failed');
     expect(result.reason).toContain('llm-call-failed');
     expect(result.reason).toContain('ECONNREFUSED');
-    expect(result.steps).toHaveLength(1);
-    expect(result.steps[0].tool).toBe('<llm-error>');
+    expect(result.steps).toHaveLength(3);
+    expect(result.steps.every((s) => s.tool === '<llm-error>')).toBe(true);
     expect(result.steps[0].raw).toBeUndefined(); // no response ever arrived
+    expect(attempts).toBe(3);
+  });
+
+  it('honours a configured minIterations of 1 for LLM transport failures', async () => {
+    const doc = mount(BANNER);
+    let attempts = 0;
+    const result = await makeAgent(
+      doc,
+      async () => {
+        attempts += 1;
+        throw new Error('ECONNREFUSED');
+      },
+      { minIterations: 1 },
+    ).run();
+    expect(result.outcome).toBe('failed');
+    expect(result.steps).toHaveLength(1);
+    expect(attempts).toBe(1);
   });
 
   it('keeps a truncated result preview separate from the full result', async () => {
@@ -279,11 +389,11 @@ describe('agent loop', () => {
   });
 
   it('fires onStep once per step with the logged shape', async () => {
-    const doc = mount(BANNER);
+    const doc = mount('<main><h1>Hi</h1></main>');
     const seen: AgentStep[] = [];
     const llm = createFakeLlm([
       step('a', 'observe_page', {}),
-      step('b', 'finish', { outcome: 'unhandled', reason: 'r' }),
+      step('b', 'finish', { outcome: 'unhandled', reason: 'no-banner: none' }),
     ]);
     const result = await makeAgent(doc, llm.chat, { onStep: (s) => seen.push(s) }).run();
     expect(seen).toHaveLength(2);
@@ -295,6 +405,7 @@ describe('agent loop', () => {
     const doc = mount(BANNER);
     const responses = [
       step('I see a banner', 'observe_page', {}),
+      step('not yet', 'finish', { outcome: 'unhandled', reason: 'r' }),
       step('done', 'finish', { outcome: 'unhandled', reason: 'r' }),
     ];
     const llm = createFakeLlm(responses);
@@ -305,7 +416,11 @@ describe('agent loop', () => {
   it('records the invalid raw text on a parse-error step', async () => {
     const doc = mount(BANNER);
     const bad = 'I will now click the reject button';
-    const llm = createFakeLlm([bad, step('ok', 'finish', { outcome: 'unhandled', reason: 'r' })]);
+    const llm = createFakeLlm([
+      bad,
+      step('ok now', 'observe_page', {}),
+      step('done', 'finish', { outcome: 'unhandled', reason: 'r' }),
+    ]);
     const result = await makeAgent(doc, llm.chat).run();
     expect(result.steps[0].tool).toBe('<parse-error>');
     expect(result.steps[0].raw).toBe(bad);

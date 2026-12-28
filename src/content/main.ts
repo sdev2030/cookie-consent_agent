@@ -80,6 +80,7 @@ async function executeRun(run: RunLog, settings: Settings): Promise<void> {
       domain: location.hostname,
       action: settings.defaultAction,
       maxIterations: settings.llm.maxIterations,
+      minIterations: settings.llm.minIterations,
       chat: chatWithConfig(settings.llm),
       onStep,
     }).run();

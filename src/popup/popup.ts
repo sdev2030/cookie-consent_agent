@@ -102,7 +102,7 @@ el.save.addEventListener('click', () => {
         apiKey: el.apiKey.value.trim() || undefined,
         model: el.model.value,
         reasoningEffort: el.reasoningEffort.value.trim() || undefined,
-        // maxIterations is not edited in the UI; storage merges it over.
+        // maxIterations/minIterations are not edited in the UI; storage merges them over.
       },
     })
     .then(() => {

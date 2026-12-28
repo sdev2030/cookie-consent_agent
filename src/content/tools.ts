@@ -9,6 +9,7 @@
 //  3. Constrained action space: the model may only act through these tools, on
 //     indices from the latest snapshot. No free-form selectors, no generated JS.
 
+import { MIN_ITERATIONS } from '../shared/config';
 import type { ConsentAction, Observation } from '../shared/types';
 import { isVisible, sleep } from './dom';
 import { containerHint, observe } from './snapshot';
@@ -31,6 +32,10 @@ export interface ToolContext {
   verifyTimeoutMs?: number;
   /** Poll interval for verify_dismissed (default VERIFY_POLL_INTERVAL_MS). */
   verifyPollIntervalMs?: number;
+  /** Current agent iteration (1-based); supplied by the agent loop. */
+  iteration?: number;
+  /** Minimum iterations required before non-no-banner finishes (default MIN_ITERATIONS). */
+  minIterations?: number;
 }
 
 export interface ToolOutcome {
@@ -233,8 +238,13 @@ function finish(args: unknown, ctx: ToolContext): ToolOutcome {
   if (typeof a.reason !== 'string' || !a.reason.trim()) {
     return err('Error: reason must be a non-empty string explaining the outcome.');
   }
+
+  const st = ctx.state;
+  const iteration = Math.max(1, ctx.iteration ?? 1);
+  const minIterations = Math.max(1, ctx.minIterations ?? MIN_ITERATIONS);
+  const recorded = `finish recorded: ${a.outcome} — ${a.reason}`;
+
   if (a.outcome === 'handled') {
-    const st = ctx.state;
     if (!st.observation) {
       return err(
         'Error: cannot finish handled before observing the page — call observe_page and verify_dismissed first.',
@@ -250,8 +260,29 @@ function finish(args: unknown, ctx: ToolContext): ToolOutcome {
         'Error: cannot finish handled without confirming dismissal — call verify_dismissed and make sure it reports dismissed: true, then finish again.',
       );
     }
+    if (iteration < minIterations) {
+      return err(
+        `Error: cannot finish handled before ${minIterations} iterations — you are on iteration ${iteration}; continue with observe_page, act, verify_dismissed, then finish.`,
+      );
+    }
+    return { ok: true, result: recorded };
   }
-  return { ok: true, result: `finish recorded: ${a.outcome} — ${a.reason}` };
+
+  // Plain/no-banner pages may finish legitimately after observe_page + finish
+  // (2 calls), even below minIterations, when the latest observation saw no banner.
+  const legitimateNoBanner =
+    a.outcome === 'unhandled' &&
+    st.observation?.hasBanner === false &&
+    typeof a.reason === 'string' &&
+    a.reason.trim().toLowerCase().startsWith('no-banner:');
+  if (legitimateNoBanner) return { ok: true, result: recorded };
+
+  if (iteration < minIterations) {
+    return err(
+      `Error: finish ${a.outcome} requires at least ${minIterations} iterations — you are on iteration ${iteration}. Keep trying (observe_page, act, verify_dismissed) before finishing; only a legitimate no-banner unhandled finish may end earlier.`,
+    );
+  }
+  return { ok: true, result: recorded };
 }
 
 export const TOOLS: ToolSpec[] = [

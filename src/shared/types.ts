@@ -10,7 +10,10 @@ export interface LlmConfig {
   baseUrl: string;
   apiKey?: string;
   model: string;
+  /** Maximum agent iterations (default 6, clamped 1..MAX_ITERATIONS). */
   maxIterations: number;
+  /** Minimum iterations before non-no-banner finish outcomes (default 3). */
+  minIterations: number;
   /**
    * Optional reasoning-effort override. When omitted, 'low' is sent only for
    * Qwen models; otherwise the vendor-specific field is left out.

@@ -6,7 +6,7 @@
 // responses, unknown tools, and tool errors all become messages in the history;
 // the model gets another turn until it finishes or the iteration cap is hit.
 
-import { MAX_ITERATIONS } from '../shared/config';
+import { MAX_ITERATIONS, MIN_ITERATIONS } from '../shared/config';
 import type {
   AgentStep,
   ChatFn,
@@ -126,6 +126,7 @@ export interface AgentDeps {
   domain: string;
   action: ConsentAction;
   maxIterations: number;
+  minIterations: number;
   chat: ChatFn;
   /** Called once per logged step (live trace updates). */
   onStep?: (step: AgentStep) => void;
@@ -140,10 +141,14 @@ export interface AgentResult {
 }
 
 export function createAgent(deps: AgentDeps) {
+  const cap = Math.max(1, Math.min(deps.maxIterations, MAX_ITERATIONS));
+  const minIterations = Math.max(1, Math.min(deps.minIterations ?? MIN_ITERATIONS, cap));
   const ctx: ToolContext = {
     doc: deps.doc,
     action: deps.action,
     state: { observation: null, elements: [], containers: [], verifiedDismissed: null },
+    iteration: 1,
+    minIterations,
   };
 
   async function run(): Promise<AgentResult> {
@@ -156,7 +161,6 @@ export function createAgent(deps: AgentDeps) {
     ];
     const initialMessages: ChatMessage[] = history.slice();
     const steps: AgentStep[] = [];
-    const cap = Math.max(1, Math.min(deps.maxIterations, MAX_ITERATIONS));
 
     const logStep = (step: AgentStep): void => {
       steps.push(step);
@@ -164,6 +168,7 @@ export function createAgent(deps: AgentDeps) {
     };
 
     for (let iteration = 1; iteration <= cap; iteration++) {
+      ctx.iteration = iteration;
       const sent = history.length;
       const startedAt = Date.now();
       let raw: string;
@@ -182,6 +187,7 @@ export function createAgent(deps: AgentDeps) {
           historyMessages: sent,
           rawResponseChars: 0,
         });
+        if (iteration < minIterations) continue; // try at least minIterations
         return { outcome: 'failed', reason: `llm-call-failed: ${msg}`, steps, initialMessages };
       }
 

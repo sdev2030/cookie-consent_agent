@@ -6,6 +6,7 @@ const config: LlmConfig = {
   baseUrl: 'http://localhost:18400/v1',
   model: 'qwen4-35b',
   maxIterations: 6,
+  minIterations: 3,
 };
 
 const okResponse = (content: string): Response =>

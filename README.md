@@ -73,7 +73,8 @@ left untouched — the agent never guesses.
 
 `reasoning_effort` is a vendor-specific request field: the client sends `low` for Qwen models
 and omits it for other models. Set **Reasoning effort** in the popup to override it or force it
-for any model.
+for any model. Agent iteration bounds are settings fields too: `minIterations` defaults to 3 and
+`maxIterations` defaults to 6 (clamped to 1..6, minIterations ≤ maxIterations).
 
 ## Using it day to day
 
@@ -111,7 +112,9 @@ labelled `[retry]` in the list.
 
 ## How the agent works
 
-Per banner, the agent loops (max 6 iterations, natural runs are 3–4 calls):
+Per banner, the agent loops (minIterations default 3, configurable; maxIterations default 6,
+configurable; plain/no-banner pages may legitimately finish after observe_page → finish in 2
+calls):
 
 1. `observe_page` — a numbered list of visible interactive elements in consent-looking containers.
 2. Reasoning + a tool call — the model replies with strict JSON:
@@ -119,6 +122,13 @@ Per banner, the agent loops (max 6 iterations, natural runs are 3–4 calls):
 3. `click_element` / `set_checkbox` — act on snapshot indices only (no free-form selectors).
 4. `verify_dismissed` — is the consent UI gone?
 5. `finish` — record `handled` / `unhandled` / `failed` with a reason.
+
+`minIterations` (default 3) is enforced before any finish outcome other than a legitimate
+no-banner unhandled finish (latest observe_page saw no banner and the reason begins with
+`no-banner:`); early failed or unhandled-with-banner attempts return an error and the model keeps
+iterating until at least 3 iterations have run. LLM transport errors are also retried up to
+`minIterations` before the run fails. Both bounds are configurable in settings (`minIterations`,
+`maxIterations`; clamped to 1..6, with minIterations kept at or below maxIterations).
 
 Every query resends the **full conversation history** (system prompt, task, and all past
 assistant responses + tool results). Tool failures never crash the loop: an error string goes
@@ -137,21 +147,21 @@ timing and makes no consent decision itself (the LLM still decides everything on
 
 ### Constraint mapping (assignment rubric)
 
-| #   | Constraint                                                                    | Where satisfied                                                                                                  |
-| --- | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| 1   | LLM called multiple times in a loop; every query carries all past interaction | `src/content/agent.ts` resends the full `history` array each call; each logged step records `historyMessages`    |
-| 2   | Show the reasoning chain; display each tool call and result                   | `thought` field on every step; popup "Agent runs" trace renders thought + call + result per iteration            |
-| 3   | At least 3 custom tool functions fitting the use case                         | Five: `observe_page`, `click_element`, `set_checkbox`, `verify_dismissed`, `finish` (`src/content/tools.ts`)     |
-| 4   | Each tool: clear name, described schema, helpful error message                | Tool registry: name + args schema + typed, actionable error strings (§4 of `docs/agentic-consent-agent-plan.md`) |
-| 5   | Keep things very simple                                                       | ~13 source files, one ReAct-JSON protocol, one OpenAI-compatible client, no frameworks                           |
-| +   | ≥3 loops, max 6 iterations                                                    | Cap = 6; the natural happy path (observe → act → verify → finish) is 3–4 calls                                   |
-| +   | Complete log of all interactions                                              | Per-run step log in `chrome.storage.local`, popup trace + JSON export                                            |
-| +   | Local LLM or cloud API, configurable                                          | One OpenAI-compatible client; Base URL / API key / Model in the popup                                            |
+| #   | Constraint                                                                    | Where satisfied                                                                                                                                                                                                                     |
+| --- | ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | LLM called multiple times in a loop; every query carries all past interaction | `src/content/agent.ts` resends the full `history` array each call; each logged step records `historyMessages`                                                                                                                       |
+| 2   | Show the reasoning chain; display each tool call and result                   | `thought` field on every step; popup "Agent runs" trace renders thought + call + result per iteration                                                                                                                               |
+| 3   | At least 3 custom tool functions fitting the use case                         | Five: `observe_page`, `click_element`, `set_checkbox`, `verify_dismissed`, `finish` (`src/content/tools.ts`)                                                                                                                        |
+| 4   | Each tool: clear name, described schema, helpful error message                | Tool registry: name + args schema + typed, actionable error strings (§4 of `docs/agentic-consent-agent-plan.md`)                                                                                                                    |
+| 5   | Keep things very simple                                                       | ~13 source files, one ReAct-JSON protocol, one OpenAI-compatible client, no frameworks                                                                                                                                              |
+| +   | ≥3 loops, max 6 iterations                                                    | `minIterations` default 3 (configurable) enforced for non-no-banner finishes; `maxIterations` default 6 (configurable); legitimate plain/no-banner runs may finish in 2 calls (observe_page → finish); normal happy path is 4 calls |
+| +   | Complete log of all interactions                                              | Per-run step log in `chrome.storage.local`, popup trace + JSON export                                                                                                                                                               |
+| +   | Local LLM or cloud API, configurable                                          | One OpenAI-compatible client; Base URL / API key / Model in the popup                                                                                                                                                               |
 
 ## Development
 
 ```sh
-pnpm test          # 150 unit tests (vitest + jsdom; scripted fake LLM — no network)
+pnpm test          # 168 unit tests (vitest + jsdom; scripted fake LLM — no network)
 pnpm typecheck     # tsc --noEmit
 pnpm lint          # eslint
 pnpm format        # prettier --write
@@ -192,8 +202,12 @@ banner, asserts the observe → finish flow, and writes the full trace to `qa-tr
   budget are missed until you use "Run on this page" or reload.
 - **No deterministic fallback.** If the LLM endpoint is down or the model misbehaves, the run
   logs `failed`/`unhandled` and the banner stays. That is the honest behavior by design.
-- **Iteration cap.** Complex preference flows longer than 6 steps end as `failed` with the
-  trace showing where it stalled.
+- **Iteration bounds.** `minIterations` defaults to 3 and `maxIterations` defaults to 6 (both
+  configurable in settings). Plain/no-banner pages may legitimately finish after observe_page →
+  finish(unhandled, no-banner:) in 2 calls; handled, unhandled-with-banner, and failed finishes
+  wait until `minIterations`, and transport errors retry until `minIterations` before failing.
+  Complex preference flows longer than `maxIterations` steps end as `failed` with the trace
+  showing where it stalled.
 - **Privacy.** Page observations (banner text + button labels) are sent to your configured LLM
   endpoint. The default is a local endpoint; a cloud endpoint means that data leaves your
   machine. API keys are stored in `chrome.storage.local` in your browser.

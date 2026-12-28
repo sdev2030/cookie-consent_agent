@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_SETTINGS, MAX_ITERATIONS, sanitizeSettings } from '../../src/shared/config';
+import {
+  DEFAULT_SETTINGS,
+  MAX_ITERATIONS,
+  MIN_ITERATIONS,
+  sanitizeSettings,
+} from '../../src/shared/config';
 
 describe('sanitizeSettings', () => {
   it('returns the defaults when given nothing', () => {
@@ -21,6 +26,37 @@ describe('sanitizeSettings', () => {
   it('clamps maxIterations below 1 up to 1', () => {
     const s = sanitizeSettings({ llm: { ...DEFAULT_SETTINGS.llm, maxIterations: 0 } });
     expect(s.llm.maxIterations).toBe(1);
+  });
+
+  it('defaults minIterations to MIN_ITERATIONS', () => {
+    expect(sanitizeSettings({}).llm.minIterations).toBe(MIN_ITERATIONS);
+  });
+
+  it('clamps minIterations below 1 up to 1 and above the cap to MAX_ITERATIONS', () => {
+    const low = sanitizeSettings({ llm: { ...DEFAULT_SETTINGS.llm, minIterations: 0 } });
+    expect(low.llm.minIterations).toBe(1);
+    const high = sanitizeSettings({
+      llm: { ...DEFAULT_SETTINGS.llm, maxIterations: MAX_ITERATIONS, minIterations: 99 },
+    });
+    expect(high.llm.minIterations).toBe(MAX_ITERATIONS);
+  });
+
+  it('keeps minIterations at or below maxIterations', () => {
+    const s = sanitizeSettings({
+      llm: { ...DEFAULT_SETTINGS.llm, maxIterations: 4, minIterations: 5 },
+    });
+    expect(s.llm.minIterations).toBe(4);
+    const lowMax = sanitizeSettings({
+      llm: { ...DEFAULT_SETTINGS.llm, maxIterations: 2 },
+    });
+    expect(lowMax.llm.minIterations).toBe(2);
+  });
+
+  it('falls back to MIN_ITERATIONS for junk minIterations', () => {
+    const s = sanitizeSettings({
+      llm: { ...DEFAULT_SETTINGS.llm, minIterations: 'many' as never },
+    });
+    expect(s.llm.minIterations).toBe(MIN_ITERATIONS);
   });
 
   it('falls back to the default model when the model is blank', () => {

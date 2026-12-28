@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MAX_ITERATIONS } from '../../src/shared/config';
+import { MAX_ITERATIONS, MIN_ITERATIONS } from '../../src/shared/config';
 
 type Listener = (
   msg: unknown,
@@ -11,6 +11,7 @@ const validConfig = {
   baseUrl: 'http://localhost:18400/v1',
   model: 'qwen4-35b',
   maxIterations: 6,
+  minIterations: MIN_ITERATIONS,
 };
 const validMessages = [
   { role: 'system', content: 'system prompt' },
@@ -50,6 +51,7 @@ describe('validateChatRequest', () => {
         baseUrl: ' http://localhost:18400/v1 ',
         model: ' qwen4-35b ',
         maxIterations: 99,
+        minIterations: 99,
         apiKey: ' secret ',
         reasoningEffort: ' high ',
       },
@@ -59,21 +61,38 @@ describe('validateChatRequest', () => {
       baseUrl: 'http://localhost:18400/v1',
       model: 'qwen4-35b',
       maxIterations: MAX_ITERATIONS,
+      minIterations: MAX_ITERATIONS,
       apiKey: 'secret',
       reasoningEffort: 'high',
     });
     expect(messages).toEqual(validMessages);
   });
 
-  it('defaults maxIterations when omitted and omits blank optional fields', () => {
+  it('defaults maxIterations/minIterations when omitted and omits blank optional fields', () => {
     const { config } = sw.validateChatRequest({
       type: 'llm:chat',
       config: { baseUrl: 'http://localhost:18400/v1', model: 'qwen4-35b', apiKey: '  ' },
       messages: validMessages,
     });
     expect(config.maxIterations).toBe(MAX_ITERATIONS);
+    expect(config.minIterations).toBe(MIN_ITERATIONS);
     expect(config.apiKey).toBeUndefined();
     expect(config.reasoningEffort).toBeUndefined();
+  });
+
+  it('clamps minIterations to maxIterations', () => {
+    const { config } = sw.validateChatRequest({
+      type: 'llm:chat',
+      config: {
+        baseUrl: 'http://localhost:18400/v1',
+        model: 'qwen4-35b',
+        maxIterations: 4,
+        minIterations: 5,
+      },
+      messages: validMessages,
+    });
+    expect(config.maxIterations).toBe(4);
+    expect(config.minIterations).toBe(4);
   });
 
   it('rejects malformed request envelopes', () => {
@@ -111,6 +130,13 @@ describe('validateChatRequest', () => {
         messages: validMessages,
       }),
     ).toThrow(/maxIterations/);
+    expect(() =>
+      sw.validateChatRequest({
+        type: 'llm:chat',
+        config: { ...validConfig, minIterations: 'three' },
+        messages: validMessages,
+      }),
+    ).toThrow(/minIterations/);
     expect(() =>
       sw.validateChatRequest({
         type: 'llm:chat',

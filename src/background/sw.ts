@@ -6,7 +6,7 @@
 // script) sidesteps page CORS, and because no loop state lives in the worker,
 // its 30s idle lifetime is a non-issue — each message event wakes it.
 
-import { MAX_ITERATIONS } from '../shared/config';
+import { MAX_ITERATIONS, MIN_ITERATIONS } from '../shared/config';
 import { createChatClient } from '../shared/llm-client';
 import type { ChatMessage, LlmConfig } from '../shared/types';
 
@@ -45,6 +45,15 @@ export function validateChatRequest(raw: unknown): { config: LlmConfig; messages
     maxIterations = Math.min(MAX_ITERATIONS, Math.max(1, Math.trunc(configRaw.maxIterations)));
   }
 
+  let minIterations = MIN_ITERATIONS;
+  if (configRaw.minIterations !== undefined) {
+    if (typeof configRaw.minIterations !== 'number' || !Number.isFinite(configRaw.minIterations)) {
+      throw new Error('Error: invalid llm config — minIterations must be a finite number.');
+    }
+    minIterations = Math.min(MAX_ITERATIONS, Math.max(1, Math.trunc(configRaw.minIterations)));
+  }
+  minIterations = Math.min(minIterations, maxIterations);
+
   if (configRaw.apiKey !== undefined && typeof configRaw.apiKey !== 'string') {
     throw new Error('Error: invalid llm config — apiKey must be a string when provided.');
   }
@@ -59,6 +68,7 @@ export function validateChatRequest(raw: unknown): { config: LlmConfig; messages
     baseUrl,
     model,
     maxIterations,
+    minIterations,
     ...(apiKey ? { apiKey } : {}),
     ...(reasoningEffort ? { reasoningEffort } : {}),
   };

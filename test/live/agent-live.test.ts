@@ -32,6 +32,7 @@ describe.skipIf(!LIVE)('live agent smoke (LIVE_QA=1)', () => {
       domain: 'fixture.local',
       action: 'reject',
       maxIterations: DEFAULT_SETTINGS.llm.maxIterations,
+      minIterations: DEFAULT_SETTINGS.llm.minIterations,
       chat,
     }).run();
 

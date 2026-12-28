@@ -5,6 +5,8 @@ import type { ConsentAction, LlmConfig, Settings, SettingsPatch } from './types'
 
 /** Hard cap on agent iterations (plan §3: max 6). */
 export const MAX_ITERATIONS = 6;
+/** Default minimum iterations before non-no-banner finishes (configurable). */
+export const MIN_ITERATIONS = 3;
 
 export const DEFAULT_SETTINGS: Settings = {
   enabled: true,
@@ -17,12 +19,13 @@ export const DEFAULT_SETTINGS: Settings = {
     baseUrl: 'http://10.0.0.245:18400/v1',
     model: 'qwen4-35b',
     maxIterations: MAX_ITERATIONS,
+    minIterations: MIN_ITERATIONS,
   },
 };
 
-const clampIterations = (n: unknown): number => {
+const clampIterations = (n: unknown, fallback: number): number => {
   const v = Math.trunc(Number(n));
-  if (!Number.isFinite(v)) return 1;
+  if (!Number.isFinite(v)) return fallback;
   return Math.min(MAX_ITERATIONS, Math.max(1, v));
 };
 
@@ -51,6 +54,14 @@ export function sanitizeSettings(patch: SettingsPatch = {}): Settings {
   const base = DEFAULT_SETTINGS;
   const llmPatch: Partial<LlmConfig> = patch.llm ?? {};
   const apiKey = trimOr(llmPatch.apiKey, '');
+  const maxIterations = clampIterations(
+    llmPatch.maxIterations ?? base.llm.maxIterations,
+    base.llm.maxIterations,
+  );
+  const minIterations = Math.min(
+    maxIterations,
+    clampIterations(llmPatch.minIterations ?? base.llm.minIterations, base.llm.minIterations),
+  );
   return {
     enabled: typeof patch.enabled === 'boolean' ? patch.enabled : base.enabled,
     defaultAction: isConsentAction(patch.defaultAction) ? patch.defaultAction : base.defaultAction,
@@ -59,7 +70,8 @@ export function sanitizeSettings(patch: SettingsPatch = {}): Settings {
       apiKey: apiKey || undefined,
       model: trimOr(llmPatch.model, base.llm.model),
       reasoningEffort: trimOrUndefined(llmPatch.reasoningEffort),
-      maxIterations: clampIterations(llmPatch.maxIterations ?? base.llm.maxIterations),
+      maxIterations,
+      minIterations,
     },
   };
 }
