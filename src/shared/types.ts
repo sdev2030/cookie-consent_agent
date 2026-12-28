@@ -11,6 +11,11 @@ export interface LlmConfig {
   apiKey?: string;
   model: string;
   maxIterations: number;
+  /**
+   * Optional reasoning-effort override. When omitted, 'low' is sent only for
+   * Qwen models; otherwise the vendor-specific field is left out.
+   */
+  reasoningEffort?: string;
 }
 
 export interface Settings {

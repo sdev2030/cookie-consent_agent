@@ -63,6 +63,35 @@ describe('createChatClient', () => {
     expect(capturedUrl).toBe('http://localhost:18400/v1/chat/completions');
   });
 
+  it('omits reasoning_effort for non-Qwen models unless configured', async () => {
+    let capturedInit: RequestInit | undefined;
+    const fetchFn = async (_url: string | URL, init?: RequestInit): Promise<Response> => {
+      capturedInit = init;
+      return okResponse('x');
+    };
+    await createChatClient(
+      { ...config, model: 'llama3.1' },
+      { fetchFn: asFetch(fetchFn) },
+    )(messages);
+    const body = JSON.parse(String(capturedInit?.body));
+    expect(body.model).toBe('llama3.1');
+    expect(body).not.toHaveProperty('reasoning_effort');
+  });
+
+  it('uses an explicitly configured reasoningEffort for any model', async () => {
+    let capturedInit: RequestInit | undefined;
+    const fetchFn = async (_url: string | URL, init?: RequestInit): Promise<Response> => {
+      capturedInit = init;
+      return okResponse('x');
+    };
+    await createChatClient(
+      { ...config, model: 'llama3.1', reasoningEffort: 'high' },
+      { fetchFn: asFetch(fetchFn) },
+    )(messages);
+    const body = JSON.parse(String(capturedInit?.body));
+    expect(body.reasoning_effort).toBe('high');
+  });
+
   it('sends the Authorization header only when an apiKey is set', async () => {
     const headersOf = async (apiKey?: string): Promise<Record<string, string>> => {
       let headers: Record<string, string> = {};

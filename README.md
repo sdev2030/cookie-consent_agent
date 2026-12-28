@@ -69,6 +69,10 @@ The shipped default is already the server's LAN IP; if it changes (DHCP), update
 in the popup. If the endpoint is unreachable, runs log as `failed` in the popup and banners are
 left untouched — the agent never guesses.
 
+`reasoning_effort` is a vendor-specific request field: the client sends `low` for Qwen models
+and omits it for other models. Set **Reasoning effort** in the popup to override it or force it
+for any model.
+
 ## Using it day to day
 
 The agent runs automatically shortly after each page loads (when **Enabled** is checked). Click
@@ -81,8 +85,8 @@ the toolbar icon to open the popup:
   - `Accept all`
   - `Do nothing (report only)`
 - **Run on this page** — trigger a run right now instead of waiting for the next load.
-- **LLM backend** — Base URL, API key (optional for local endpoints), Model. Defaults ship
-  pointed at the local vLLM endpoint; edit for Ollama (`http://localhost:11434/v1`), LM Studio
+- **LLM backend** — Base URL, API key (optional for local endpoints), Model, Reasoning effort
+  (optional override; blank = automatic). Defaults ship pointed at the local vLLM endpoint; edit for Ollama (`http://localhost:11434/v1`), LM Studio
   (`http://localhost:1234/v1`), or cloud APIs. Settings are stored in your browser only.
 - **Agent runs** — the last 25 runs. Expand any run to see the full trace: per iteration, the
   agent's **thought**, the model's **verbatim raw response**, the **tool call** (name + args),

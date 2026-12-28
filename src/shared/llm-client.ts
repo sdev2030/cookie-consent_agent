@@ -18,14 +18,16 @@ export function createChatClient(config: LlmConfig, deps: LlmClientDeps = {}) {
   if (config.apiKey) headers.Authorization = `Bearer ${config.apiKey}`;
 
   return async function chat(messages: ChatMessage[]): Promise<string> {
+    // Qwen4's chat template defaults to 'high' thinking; 'low' keeps strict-JSON
+    // ReAct responses fast. The protocol's `thought` field is the reasoning of
+    // record regardless (plan §5). reasoning_effort is vendor-specific, so send
+    // it only for Qwen models (when not overridden) or when explicitly configured.
+    const effort = config.reasoningEffort ?? (/qwen/i.test(config.model) ? 'low' : undefined);
     const payload = JSON.stringify({
       model: config.model,
       messages,
       temperature: 0,
-      // Qwen4's chat template defaults to 'high' thinking; 'low' keeps
-      // strict-JSON ReAct responses fast. The protocol's `thought` field is
-      // the reasoning of record regardless (plan §5).
-      reasoning_effort: 'low',
+      ...(effort ? { reasoning_effort: effort } : {}),
     });
 
     let lastError = '';

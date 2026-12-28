@@ -7,7 +7,7 @@
 // does not decide the outcome.
 
 import { createStorage } from '../shared/storage';
-import type { AgentStep, ChatMessage, RunLog, RunTrigger } from '../shared/types';
+import type { AgentStep, ChatMessage, RunLog, RunTrigger, Settings } from '../shared/types';
 import { createAgent } from './agent';
 import { nextRetryDelay, shouldRetry } from './retry';
 
@@ -20,6 +20,13 @@ let running = false;
 let currentRun: RunLog | null = null;
 let retriesUsed = 0;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
+let autoTimer: ReturnType<typeof setTimeout> | null = null;
+
+export interface RunStartResult {
+  started: boolean;
+  runId?: string;
+  reason?: string;
+}
 
 async function chat(messages: ChatMessage[]): Promise<string> {
   const settings = await storage.getSettings();
@@ -32,33 +39,10 @@ async function chat(messages: ChatMessage[]): Promise<string> {
   return res.content as string;
 }
 
-async function runAgent(trigger: RunTrigger = 'auto'): Promise<void> {
-  if (running) return;
-  // A manual run supersedes any pending second-chance check.
-  if (trigger === 'manual') {
-    if (retryTimer) clearTimeout(retryTimer);
-    retryTimer = null;
-    retriesUsed = 0;
-  }
-  const settings = await storage.getSettings();
-  if (!settings.enabled) return;
-  running = true;
-
-  const run: RunLog = {
-    runId: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-    domain: location.hostname,
-    action: settings.defaultAction,
-    trigger,
-    startedAt: Date.now(),
-    outcome: 'running',
-    steps: [],
-  };
-  currentRun = run;
-  await storage.appendRun(run); // live trace: the popup can show it immediately
-
+async function executeRun(run: RunLog, settings: Settings): Promise<void> {
   const onStep = (step: AgentStep): void => {
     run.steps.push(step);
-    void storage.appendRun({ ...run, steps: [...run.steps] });
+    void storage.appendRun({ ...run, steps: [...run.steps] }).catch(() => {});
   };
 
   try {
@@ -78,7 +62,11 @@ async function runAgent(trigger: RunTrigger = 'auto'): Promise<void> {
     run.outcome = 'failed';
     run.finishReason = e instanceof Error ? e.message : String(e);
   } finally {
-    await storage.appendRun(run);
+    try {
+      await storage.appendRun(run);
+    } catch {
+      // Storage failures must not wedge the bootstrap; state resets below.
+    }
     currentRun = null;
     running = false;
     // Second chance for banners that inject after the scan (retry.ts).
@@ -90,22 +78,89 @@ async function runAgent(trigger: RunTrigger = 'auto'): Promise<void> {
   }
 }
 
-// Auto-run shortly after load.
-setTimeout(() => void runAgent('auto'), AUTO_RUN_DELAY_MS);
+/**
+ * Claim the run slot and start a run. The slot is claimed synchronously (before
+ * any await) so concurrent triggers cannot both start, and the promise resolves
+ * as soon as the run has started — not when the agent finishes — so the popup
+ * gets an accurate acknowledgement.
+ */
+export async function runAgent(trigger: RunTrigger = 'auto'): Promise<RunStartResult> {
+  if (running) return { started: false, reason: 'already-running' };
+  running = true;
 
-// The popup can trigger a run on demand.
+  // A manual run supersedes any pending auto or second-chance timer.
+  if (trigger === 'manual') {
+    if (autoTimer) {
+      clearTimeout(autoTimer);
+      autoTimer = null;
+    }
+    if (retryTimer) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+    retriesUsed = 0;
+  }
+
+  let settings: Settings;
+  try {
+    settings = await storage.getSettings();
+  } catch {
+    running = false;
+    return { started: false, reason: 'settings-unavailable' };
+  }
+  if (!settings.enabled) {
+    running = false;
+    return { started: false, reason: 'disabled' };
+  }
+
+  const run: RunLog = {
+    runId: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    domain: location.hostname,
+    action: settings.defaultAction,
+    trigger,
+    startedAt: Date.now(),
+    outcome: 'running',
+    steps: [],
+  };
+  currentRun = run;
+  try {
+    await storage.appendRun(run); // live trace: the popup can show it immediately
+  } catch {
+    currentRun = null;
+    running = false;
+    return { started: false, reason: 'storage-unavailable' };
+  }
+
+  void executeRun(run, settings).catch(() => {});
+  return { started: true, runId: run.runId };
+}
+
+// Auto-run shortly after load.
+autoTimer = setTimeout(() => void runAgent('auto'), AUTO_RUN_DELAY_MS);
+
+// The popup can trigger a run on demand; acknowledge start immediately.
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.type !== 'agent:run') return false;
-  void runAgent('manual').then(() => sendResponse({ ok: true }));
+  void runAgent('manual').then(
+    (res) =>
+      sendResponse({
+        ok: res.started,
+        started: res.started,
+        runId: res.runId,
+        reason: res.reason,
+      }),
+    (e) => sendResponse({ ok: false, error: e instanceof Error ? e.message : String(e) }),
+  );
   return true;
 });
 
 // If the page navigates away mid-run, leave an honest trace behind.
 window.addEventListener('pagehide', () => {
+  if (autoTimer) clearTimeout(autoTimer);
   if (retryTimer) clearTimeout(retryTimer);
   if (currentRun && currentRun.outcome === 'running') {
     currentRun.outcome = 'failed';
     currentRun.finishReason = 'page-unloaded';
-    void storage.appendRun(currentRun);
+    void storage.appendRun(currentRun).catch(() => {});
   }
 });

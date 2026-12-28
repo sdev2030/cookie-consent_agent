@@ -17,6 +17,7 @@ const el = {
   baseUrl: $<HTMLInputElement>('baseUrl'),
   apiKey: $<HTMLInputElement>('apiKey'),
   model: $<HTMLInputElement>('model'),
+  reasoningEffort: $<HTMLInputElement>('reasoningEffort'),
   save: $<HTMLButtonElement>('save'),
   runNow: $<HTMLButtonElement>('run-now'),
   refresh: $<HTMLButtonElement>('refresh-runs'),
@@ -87,6 +88,7 @@ async function load(): Promise<void> {
   el.baseUrl.value = s.llm.baseUrl;
   el.apiKey.value = s.llm.apiKey ?? '';
   el.model.value = s.llm.model;
+  el.reasoningEffort.value = s.llm.reasoningEffort ?? '';
   renderRuns(await storage.getRuns());
 }
 
@@ -99,6 +101,7 @@ el.save.addEventListener('click', () => {
         baseUrl: el.baseUrl.value,
         apiKey: el.apiKey.value.trim() || undefined,
         model: el.model.value,
+        reasoningEffort: el.reasoningEffort.value.trim() || undefined,
         // maxIterations is not edited in the UI; storage merges it over.
       },
     })
@@ -115,8 +118,11 @@ el.runNow.addEventListener('click', () => {
     if (tab?.id == null) return;
     void chrome.tabs
       .sendMessage(tab.id, { type: 'agent:run' })
-      .then(() => {
-        el.runNow.textContent = 'Running… see Agent runs';
+      .then((res) => {
+        const r = res as { ok?: boolean; reason?: string } | undefined;
+        el.runNow.textContent = r?.ok
+          ? 'Running… see Agent runs'
+          : `Not started: ${r?.reason ?? 'unknown'}`;
       })
       .catch(() => {
         el.runNow.textContent = 'Could not reach the page';

@@ -10,7 +10,7 @@
 //     indices from the latest snapshot. No free-form selectors, no generated JS.
 
 import type { ConsentAction, Observation } from '../shared/types';
-import { isVisible } from './dom';
+import { isVisible, sleep } from './dom';
 import { containerHint, observe } from './snapshot';
 
 export interface ToolState {
@@ -19,12 +19,18 @@ export interface ToolState {
   elements: Element[];
   /** Containers from the latest observation (for verify_dismissed). */
   containers: Element[];
+  /** Latest verify_dismissed verdict, null until verification runs. */
+  verifiedDismissed: boolean | null;
 }
 
 export interface ToolContext {
   doc: Document;
   action: ConsentAction;
   state: ToolState;
+  /** Polling budget for verify_dismissed (default VERIFY_TIMEOUT_MS). */
+  verifyTimeoutMs?: number;
+  /** Poll interval for verify_dismissed (default VERIFY_POLL_INTERVAL_MS). */
+  verifyPollIntervalMs?: number;
 }
 
 export interface ToolOutcome {
@@ -38,7 +44,7 @@ export interface ToolSpec {
   description: string;
   /** Human/model-readable argument schema, shown in the system prompt. */
   argsSchema: string;
-  run(args: unknown, ctx: ToolContext): ToolOutcome;
+  run(args: unknown, ctx: ToolContext): ToolOutcome | Promise<ToolOutcome>;
 }
 
 const err = (message: string): ToolOutcome => ({ ok: false, result: message });
@@ -114,7 +120,12 @@ function setCheckbox(args: unknown, ctx: ToolContext): ToolOutcome {
     );
   }
   if (ctx.action !== 'accept-all' && isAcceptAllLabel(el)) return err(acceptAllDenied(ctx.action));
-  (el as HTMLInputElement).checked = args.checked as boolean;
+  const checkbox = el as HTMLInputElement;
+  checkbox.checked = args.checked as boolean;
+  // Real preference panels listen for input/change rather than polling .checked,
+  // so a property assignment alone would not register the choice.
+  checkbox.dispatchEvent(new Event('input', { bubbles: true }));
+  checkbox.dispatchEvent(new Event('change', { bubbles: true }));
   const state = args.checked ? 'checked' : 'unchecked';
   return {
     ok: true,
@@ -122,19 +133,41 @@ function setCheckbox(args: unknown, ctx: ToolContext): ToolOutcome {
   };
 }
 
-function verifyDismissed(_args: unknown, ctx: ToolContext): ToolOutcome {
+/** How long verify_dismissed polls for an asynchronous dismissal before giving up. */
+export const VERIFY_TIMEOUT_MS = 1500;
+/** How often verify_dismissed re-checks the containers while waiting. */
+export const VERIFY_POLL_INTERVAL_MS = 100;
+
+async function verifyDismissed(_args: unknown, ctx: ToolContext): Promise<ToolOutcome> {
   const st = ctx.state;
   if (!st.observation) return err(E_NO_SNAP);
-  const still = st.containers.filter((c) => c.isConnected && isVisible(c));
-  return {
-    ok: true,
-    result: { dismissed: still.length === 0, stillVisible: still.map(containerHint) },
-  };
+  const timeoutMs = Math.max(0, ctx.verifyTimeoutMs ?? VERIFY_TIMEOUT_MS);
+  const pollMs = Math.max(1, ctx.verifyPollIntervalMs ?? VERIFY_POLL_INTERVAL_MS);
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const still = st.containers.filter((c) => c.isConnected && isVisible(c));
+    if (still.length === 0) {
+      st.verifiedDismissed = true;
+      return {
+        ok: true,
+        result: { dismissed: true, stillVisible: [] },
+      };
+    }
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      st.verifiedDismissed = false;
+      return {
+        ok: true,
+        result: { dismissed: false, stillVisible: still.map(containerHint) },
+      };
+    }
+    await sleep(Math.min(pollMs, remaining));
+  }
 }
 
 const FINISH_OUTCOMES = ['handled', 'unhandled', 'failed'] as const;
 
-function finish(args: unknown, _ctx: ToolContext): ToolOutcome {
+function finish(args: unknown, ctx: ToolContext): ToolOutcome {
   const a = isPlainArgs(args) ? args : {};
   if (!FINISH_OUTCOMES.includes(a.outcome as (typeof FINISH_OUTCOMES)[number])) {
     return err(
@@ -145,6 +178,24 @@ function finish(args: unknown, _ctx: ToolContext): ToolOutcome {
   }
   if (typeof a.reason !== 'string' || !a.reason.trim()) {
     return err('Error: reason must be a non-empty string explaining the outcome.');
+  }
+  if (a.outcome === 'handled') {
+    const st = ctx.state;
+    if (!st.observation) {
+      return err(
+        'Error: cannot finish handled before observing the page — call observe_page and verify_dismissed first.',
+      );
+    }
+    if (st.observation.hasBanner === false) {
+      return err(
+        'Error: cannot finish handled — the latest observation saw no consent banner; finish as unhandled with a reason beginning with "no-banner:".',
+      );
+    }
+    if (st.verifiedDismissed !== true) {
+      return err(
+        'Error: cannot finish handled without confirming dismissal — call verify_dismissed and make sure it reports dismissed: true, then finish again.',
+      );
+    }
   }
   return { ok: true, result: `finish recorded: ${a.outcome} — ${a.reason}` };
 }
@@ -202,9 +253,13 @@ export function unknownToolError(name: string): string {
 }
 
 /** The only sanctioned way to run a tool: it can never throw, never crash the loop. */
-export function safeRun(tool: ToolSpec, args: unknown, ctx: ToolContext): ToolOutcome {
+export async function safeRun(
+  tool: ToolSpec,
+  args: unknown,
+  ctx: ToolContext,
+): Promise<ToolOutcome> {
   try {
-    return tool.run(args, ctx);
+    return await tool.run(args, ctx);
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     return { ok: false, result: `Error: tool "${tool.name}" failed unexpectedly — ${msg}.` };

@@ -31,6 +31,11 @@ const trimOr = (value: unknown, fallback: string): string => {
   return v || fallback;
 };
 
+const trimOrUndefined = (value: unknown): string | undefined => {
+  const v = typeof value === 'string' ? value.trim() : '';
+  return v || undefined;
+};
+
 /** Merge a (possibly partial, possibly junk) patch over the defaults; never throws. */
 export function sanitizeSettings(patch: SettingsPatch = {}): Settings {
   const base = DEFAULT_SETTINGS;
@@ -43,6 +48,7 @@ export function sanitizeSettings(patch: SettingsPatch = {}): Settings {
       baseUrl: trimOr(llmPatch.baseUrl, base.llm.baseUrl),
       apiKey: apiKey || undefined,
       model: trimOr(llmPatch.model, base.llm.model),
+      reasoningEffort: trimOrUndefined(llmPatch.reasoningEffort),
       maxIterations: clampIterations(llmPatch.maxIterations ?? base.llm.maxIterations),
     },
   };

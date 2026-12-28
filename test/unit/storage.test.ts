@@ -19,6 +19,14 @@ class FakeStorage implements StorageLike {
   }
 }
 
+/** Slowed writes widen any read-modify-write race the storage wrapper allows. */
+class SlowSetStorage extends FakeStorage {
+  async set(items: Record<string, unknown>): Promise<void> {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    await super.set(items);
+  }
+}
+
 const run = (id: string): RunLog => ({
   runId: id,
   domain: 'example.com',
@@ -54,6 +62,18 @@ describe('settings', () => {
     await storage.saveSettings({ enabled: false });
     await storage.ensureDefaults();
     expect((await storage.getSettings()).enabled).toBe(false);
+  });
+
+  it('serializes concurrent saveSettings patches so neither update is lost', async () => {
+    store = new SlowSetStorage();
+    storage = createStorage(store);
+    await Promise.all([
+      storage.saveSettings({ enabled: false }),
+      storage.saveSettings({ defaultAction: 'accept-all' }),
+    ]);
+    const s = await storage.getSettings();
+    expect(s.enabled).toBe(false);
+    expect(s.defaultAction).toBe('accept-all');
   });
 });
 
@@ -91,5 +111,13 @@ describe('run log', () => {
     await storage.appendRun(run('a'));
     await storage.clearRuns();
     expect(await storage.getRuns()).toEqual([]);
+  });
+
+  it('serializes concurrent appendRun writes so no run is lost', async () => {
+    store = new SlowSetStorage();
+    storage = createStorage(store);
+    await Promise.all([storage.appendRun(run('a')), storage.appendRun(run('b'))]);
+    const runs = await storage.getRuns();
+    expect(runs.map((r) => r.runId)).toEqual(['b', 'a']);
   });
 });

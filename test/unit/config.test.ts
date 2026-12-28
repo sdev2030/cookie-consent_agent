@@ -45,4 +45,11 @@ describe('sanitizeSettings', () => {
     const s = sanitizeSettings({ llm: { ...DEFAULT_SETTINGS.llm, apiKey: '  ' } });
     expect(s.llm.apiKey).toBeUndefined();
   });
+
+  it('preserves a trimmed reasoningEffort when provided and omits it when blank', () => {
+    const set = sanitizeSettings({ llm: { ...DEFAULT_SETTINGS.llm, reasoningEffort: ' high ' } });
+    expect(set.llm.reasoningEffort).toBe('high');
+    const blank = sanitizeSettings({ llm: { ...DEFAULT_SETTINGS.llm, reasoningEffort: '  ' } });
+    expect(blank.llm.reasoningEffort).toBeUndefined();
+  });
 });

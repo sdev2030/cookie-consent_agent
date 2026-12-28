@@ -101,7 +101,7 @@ export function createAgent(deps: AgentDeps) {
   const ctx: ToolContext = {
     doc: deps.doc,
     action: deps.action,
-    state: { observation: null, elements: [], containers: [] },
+    state: { observation: null, elements: [], containers: [], verifiedDismissed: null },
   };
 
   async function run(): Promise<AgentResult> {
@@ -172,7 +172,7 @@ export function createAgent(deps: AgentDeps) {
       history.push({ role: 'assistant', content: raw });
       const tool = getTool(parsed.tool);
       const outcome = tool
-        ? safeRun(tool, parsed.args, ctx)
+        ? await safeRun(tool, parsed.args, ctx)
         : { ok: false, result: unknownToolError(parsed.tool) };
       logStep({
         iteration,

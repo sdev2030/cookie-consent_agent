@@ -21,13 +21,20 @@ const mount = (html: string): Document => {
   return document;
 };
 
-const makeCtx = (doc: Document, action: ConsentAction = 'reject'): ToolContext => ({
+const makeCtx = (
+  doc: Document,
+  action: ConsentAction = 'reject',
+  opts: { verifyTimeoutMs?: number; verifyPollIntervalMs?: number } = {},
+): ToolContext => ({
   doc,
   action,
-  state: { observation: null, elements: [], containers: [] },
+  state: { observation: null, elements: [], containers: [], verifiedDismissed: null },
+  verifyTimeoutMs: opts.verifyTimeoutMs ?? 0,
+  verifyPollIntervalMs: opts.verifyPollIntervalMs ?? 10,
 });
 
-const run = (name: string, args: unknown, ctx: ToolContext) => safeRun(getTool(name)!, args, ctx);
+const run = async (name: string, args: unknown, ctx: ToolContext) =>
+  safeRun(getTool(name)!, args, ctx);
 
 describe('tool registry', () => {
   it('exposes exactly the five planned tools', () => {
@@ -60,10 +67,10 @@ describe('tool registry', () => {
 });
 
 describe('observe_page', () => {
-  it('records the snapshot in state and returns the observation', () => {
+  it('records the snapshot in state and returns the observation', async () => {
     const doc = mount(BANNER);
     const ctx = makeCtx(doc);
-    const out = run('observe_page', {}, ctx);
+    const out = await run('observe_page', {}, ctx);
     expect(out.ok).toBe(true);
     const obs = out.result as { hasBanner: boolean; elements: { text: string }[] };
     expect(obs.hasBanner).toBe(true);
@@ -73,87 +80,87 @@ describe('observe_page', () => {
     expect(ctx.state.elements[0]).toBe(doc.querySelectorAll('button')[0]);
   });
 
-  it('tolerates junk args (it takes none)', () => {
+  it('tolerates junk args (it takes none)', async () => {
     const doc = mount(BANNER);
-    const out = run('observe_page', 'garbage', makeCtx(doc));
+    const out = await run('observe_page', 'garbage', makeCtx(doc));
     expect(out.ok).toBe(true);
   });
 });
 
 describe('click_element', () => {
-  it('clicks the indexed element and confirms with its text', () => {
+  it('clicks the indexed element and confirms with its text', async () => {
     const doc = mount(BANNER);
     const ctx = makeCtx(doc);
-    run('observe_page', {}, ctx);
+    await run('observe_page', {}, ctx);
     let clicked = false;
     doc.querySelectorAll('button')[0].addEventListener('click', () => {
       clicked = true;
     });
-    const out = run('click_element', { index: 0 }, ctx);
+    const out = await run('click_element', { index: 0 }, ctx);
     expect(out.ok).toBe(true);
     expect(out.result).toBe('Clicked element #0 "Reject all".');
     expect(clicked).toBe(true);
   });
 
-  it('errors helpfully when no snapshot exists yet', () => {
-    const out = run('click_element', { index: 0 }, makeCtx(mount(BANNER)));
+  it('errors helpfully when no snapshot exists yet', async () => {
+    const out = await run('click_element', { index: 0 }, makeCtx(mount(BANNER)));
     expect(out.ok).toBe(false);
     expect(out.result).toBe('Error: no snapshot recorded yet — call observe_page first.');
   });
 
-  it('errors on a non-integer index', () => {
+  it('errors on a non-integer index', async () => {
     const doc = mount(BANNER);
     const ctx = makeCtx(doc);
-    run('observe_page', {}, ctx);
-    const out = run('click_element', { index: '0' }, ctx);
+    await run('observe_page', {}, ctx);
+    const out = await run('click_element', { index: '0' }, ctx);
     expect(out.ok).toBe(false);
     expect(out.result).toContain('click_element expects args {index: integer}');
   });
 
-  it('errors on an out-of-range index with the snapshot size', () => {
+  it('errors on an out-of-range index with the snapshot size', async () => {
     const doc = mount(BANNER);
     const ctx = makeCtx(doc);
-    run('observe_page', {}, ctx);
-    const out = run('click_element', { index: 12 }, ctx);
+    await run('observe_page', {}, ctx);
+    const out = await run('click_element', { index: 12 }, ctx);
     expect(out.result).toBe(
       'Error: index 12 is out of range — the latest snapshot has 3 elements. Re-run observe_page.',
     );
   });
 
-  it('errors when the element is a checkbox', () => {
+  it('errors when the element is a checkbox', async () => {
     const doc = mount(BANNER);
     const ctx = makeCtx(doc);
-    run('observe_page', {}, ctx);
-    const out = run('click_element', { index: 2 }, ctx);
+    await run('observe_page', {}, ctx);
+    const out = await run('click_element', { index: 2 }, ctx);
     expect(out.result).toBe('Error: element #2 is a checkbox — use set_checkbox instead.');
   });
 
-  it('errors when the element vanished from the DOM after the snapshot', () => {
+  it('errors when the element vanished from the DOM after the snapshot', async () => {
     const doc = mount(BANNER);
     const ctx = makeCtx(doc);
-    run('observe_page', {}, ctx);
+    await run('observe_page', {}, ctx);
     doc.querySelectorAll('button')[0].remove();
-    const out = run('click_element', { index: 0 }, ctx);
+    const out = await run('click_element', { index: 0 }, ctx);
     expect(out.result).toBe(
       'Error: element #0 is no longer visible (page changed since the snapshot) — re-run observe_page.',
     );
   });
 
-  it('errors when the element was hidden after the snapshot', () => {
+  it('errors when the element was hidden after the snapshot', async () => {
     const doc = mount(BANNER);
     const ctx = makeCtx(doc);
-    run('observe_page', {}, ctx);
+    await run('observe_page', {}, ctx);
     (doc.querySelectorAll('button')[0] as HTMLElement).style.display = 'none';
-    const out = run('click_element', { index: 0 }, ctx);
+    const out = await run('click_element', { index: 0 }, ctx);
     expect(out.ok).toBe(false);
     expect(out.result).toContain('no longer visible');
   });
 
-  it('refuses Accept all when the desired action is reject', () => {
+  it('refuses Accept all when the desired action is reject', async () => {
     const doc = mount(BANNER);
     const ctx = makeCtx(doc, 'reject');
-    run('observe_page', {}, ctx);
-    const out = run('click_element', { index: 1 }, ctx);
+    await run('observe_page', {}, ctx);
+    const out = await run('click_element', { index: 1 }, ctx);
     expect(out.ok).toBe(false);
     expect(out.result).toBe(
       'Error: "Accept all" is not allowed when the desired action is reject — ' +
@@ -161,136 +168,212 @@ describe('click_element', () => {
     );
   });
 
-  it('refuses Accept all when the desired action is accept-necessary', () => {
+  it('refuses Accept all when the desired action is accept-necessary', async () => {
     const doc = mount(BANNER);
     const ctx = makeCtx(doc, 'accept-necessary');
-    run('observe_page', {}, ctx);
-    const out = run('click_element', { index: 1 }, ctx);
+    await run('observe_page', {}, ctx);
+    const out = await run('click_element', { index: 1 }, ctx);
     expect(out.result).toContain('when the desired action is accept-necessary');
   });
 
-  it('allows Accept all when the desired action is accept-all', () => {
+  it('allows Accept all when the desired action is accept-all', async () => {
     const doc = mount(BANNER);
     const ctx = makeCtx(doc, 'accept-all');
-    run('observe_page', {}, ctx);
+    await run('observe_page', {}, ctx);
     let clicked = false;
     doc.querySelectorAll('button')[1].addEventListener('click', () => {
       clicked = true;
     });
-    const out = run('click_element', { index: 1 }, ctx);
+    const out = await run('click_element', { index: 1 }, ctx);
     expect(out.ok).toBe(true);
     expect(clicked).toBe(true);
   });
 });
 
 describe('set_checkbox', () => {
-  it('toggles the indexed checkbox and confirms', () => {
+  it('toggles the indexed checkbox and confirms', async () => {
     const doc = mount(BANNER);
     const ctx = makeCtx(doc);
-    run('observe_page', {}, ctx);
-    const out = run('set_checkbox', { index: 2, checked: false }, ctx);
+    await run('observe_page', {}, ctx);
+    const out = await run('set_checkbox', { index: 2, checked: false }, ctx);
     expect(out.ok).toBe(true);
     expect(out.result).toBe('Set checkbox #2 "Marketing" to unchecked.');
     expect((doc.querySelector('input') as HTMLInputElement).checked).toBe(false);
   });
 
-  it('requires a boolean checked', () => {
+  it('fires input and change events so preference handlers see the toggle', async () => {
     const doc = mount(BANNER);
     const ctx = makeCtx(doc);
-    run('observe_page', {}, ctx);
-    const out = run('set_checkbox', { index: 2, checked: 'no' }, ctx);
+    await run('observe_page', {}, ctx);
+    const checkbox = doc.querySelector('input') as HTMLInputElement;
+    const events: string[] = [];
+    checkbox.addEventListener('input', () => events.push('input'));
+    checkbox.addEventListener('change', () => events.push('change'));
+    const out = await run('set_checkbox', { index: 2, checked: true }, ctx);
+    expect(out.ok).toBe(true);
+    expect(checkbox.checked).toBe(true);
+    expect(events).toEqual(['input', 'change']);
+  });
+
+  it('requires a boolean checked', async () => {
+    const doc = mount(BANNER);
+    const ctx = makeCtx(doc);
+    await run('observe_page', {}, ctx);
+    const out = await run('set_checkbox', { index: 2, checked: 'no' }, ctx);
     expect(out.ok).toBe(false);
     expect(out.result).toContain('set_checkbox expects args {index: integer, checked: boolean}');
   });
 
-  it('errors when the element is not a checkbox', () => {
+  it('errors when the element is not a checkbox', async () => {
     const doc = mount(BANNER);
     const ctx = makeCtx(doc);
-    run('observe_page', {}, ctx);
-    const out = run('set_checkbox', { index: 0, checked: false }, ctx);
+    await run('observe_page', {}, ctx);
+    const out = await run('set_checkbox', { index: 0, checked: false }, ctx);
     expect(out.result).toBe(
       'Error: element #0 is not a checkbox — click_element cannot toggle it and neither can this tool.',
     );
   });
 
-  it('errors when no snapshot exists yet', () => {
-    const out = run('set_checkbox', { index: 0, checked: false }, makeCtx(mount(BANNER)));
+  it('errors when no snapshot exists yet', async () => {
+    const out = await run('set_checkbox', { index: 0, checked: false }, makeCtx(mount(BANNER)));
     expect(out.result).toBe('Error: no snapshot recorded yet — call observe_page first.');
   });
 });
 
 describe('verify_dismissed', () => {
-  it('reports the banner still visible', () => {
+  it('reports the banner still visible', async () => {
     const doc = mount(BANNER);
     const ctx = makeCtx(doc);
-    run('observe_page', {}, ctx);
-    const out = run('verify_dismissed', {}, ctx);
+    await run('observe_page', {}, ctx);
+    const out = await run('verify_dismissed', {}, ctx);
     expect(out.ok).toBe(true);
     expect(out.result).toEqual({ dismissed: false, stillVisible: ['#cky-box'] });
   });
 
-  it('reports dismissed once the container is removed', () => {
+  it('reports dismissed once the container is removed', async () => {
     const doc = mount(BANNER);
     const ctx = makeCtx(doc);
-    run('observe_page', {}, ctx);
+    await run('observe_page', {}, ctx);
     doc.querySelector('#cky-box')!.remove();
-    const out = run('verify_dismissed', {}, ctx);
+    const out = await run('verify_dismissed', {}, ctx);
     expect(out.result).toEqual({ dismissed: true, stillVisible: [] });
   });
 
-  it('reports dismissed once the container is hidden', () => {
+  it('reports dismissed once the container is hidden', async () => {
     const doc = mount(BANNER);
     const ctx = makeCtx(doc);
-    run('observe_page', {}, ctx);
+    await run('observe_page', {}, ctx);
     (doc.querySelector('#cky-box') as HTMLElement).style.display = 'none';
-    const out = run('verify_dismissed', {}, ctx);
+    const out = await run('verify_dismissed', {}, ctx);
     expect((out.result as { dismissed: boolean }).dismissed).toBe(true);
   });
 
-  it('errors when no snapshot exists yet', () => {
-    const out = run('verify_dismissed', {}, makeCtx(mount(BANNER)));
+  it('waits briefly for a container dismissed asynchronously after a click', async () => {
+    const doc = mount(BANNER);
+    const ctx = makeCtx(doc, 'reject', { verifyTimeoutMs: 400, verifyPollIntervalMs: 10 });
+    await run('observe_page', {}, ctx);
+    setTimeout(() => doc.querySelector('#cky-box')!.remove(), 25);
+    const out = await run('verify_dismissed', {}, ctx);
+    expect(out.result).toEqual({ dismissed: true, stillVisible: [] });
+  });
+
+  it('errors when no snapshot exists yet', async () => {
+    const out = await run('verify_dismissed', {}, makeCtx(mount(BANNER)));
     expect(out.result).toBe('Error: no snapshot recorded yet — call observe_page first.');
   });
 });
 
 describe('finish', () => {
-  it('accepts a valid outcome and reason', () => {
-    const out = run(
+  it('accepts a valid outcome and reason', async () => {
+    const out = await run(
       'finish',
-      { outcome: 'handled', reason: 'clicked Reject all' },
+      { outcome: 'unhandled', reason: 'clicked Reject all' },
       makeCtx(mount(BANNER)),
     );
     expect(out.ok).toBe(true);
-    expect(out.result).toBe('finish recorded: handled — clicked Reject all');
+    expect(out.result).toBe('finish recorded: unhandled — clicked Reject all');
   });
 
-  it('rejects an unknown outcome', () => {
-    const out = run('finish', { outcome: 'maybe', reason: 'x' }, makeCtx(mount(BANNER)));
+  it('rejects an unknown outcome', async () => {
+    const out = await run('finish', { outcome: 'maybe', reason: 'x' }, makeCtx(mount(BANNER)));
     expect(out.ok).toBe(false);
     expect(out.result).toBe(
       'Error: finish outcome must be one of handled, unhandled, failed — got "maybe".',
     );
   });
 
-  it('rejects an empty reason', () => {
-    const out = run('finish', { outcome: 'handled', reason: '' }, makeCtx(mount(BANNER)));
+  it('rejects an empty reason', async () => {
+    const out = await run('finish', { outcome: 'handled', reason: '' }, makeCtx(mount(BANNER)));
     expect(out.result).toBe('Error: reason must be a non-empty string explaining the outcome.');
   });
 
-  it('rejects a non-string reason', () => {
-    const out = run('finish', { outcome: 'handled', reason: 42 }, makeCtx(mount(BANNER)));
+  it('rejects a non-string reason', async () => {
+    const out = await run('finish', { outcome: 'handled', reason: 42 }, makeCtx(mount(BANNER)));
     expect(out.result).toBe('Error: reason must be a non-empty string explaining the outcome.');
   });
 
-  it('rejects missing args without crashing', () => {
-    const out = run('finish', null, makeCtx(mount(BANNER)));
+  it('rejects missing args without crashing', async () => {
+    const out = await run('finish', null, makeCtx(mount(BANNER)));
     expect(out.ok).toBe(false);
     expect(out.result).toContain('finish outcome must be one of');
   });
 });
 
+describe('finish verification guard', () => {
+  it('rejects handled before observing or verifying the page', async () => {
+    const out = await run(
+      'finish',
+      { outcome: 'handled', reason: 'clicked reject' },
+      makeCtx(mount(BANNER)),
+    );
+    expect(out.ok).toBe(false);
+    expect(out.result).toContain('cannot finish handled');
+  });
+
+  it('rejects handled when verify_dismissed reported the banner still visible', async () => {
+    const doc = mount(BANNER);
+    const ctx = makeCtx(doc);
+    await run('observe_page', {}, ctx);
+    const verify = await run('verify_dismissed', {}, ctx);
+    expect((verify.result as { dismissed: boolean }).dismissed).toBe(false);
+    const out = await run('finish', { outcome: 'handled', reason: 'gone' }, ctx);
+    expect(out.ok).toBe(false);
+    expect(out.result).toContain('verify_dismissed');
+  });
+
+  it('accepts handled after verify_dismissed confirms the banner is dismissed', async () => {
+    const doc = mount(BANNER);
+    const ctx = makeCtx(doc);
+    await run('observe_page', {}, ctx);
+    doc.querySelector('#cky-box')!.remove();
+    const verify = await run('verify_dismissed', {}, ctx);
+    expect((verify.result as { dismissed: boolean }).dismissed).toBe(true);
+    const out = await run('finish', { outcome: 'handled', reason: 'gone' }, ctx);
+    expect(out.ok).toBe(true);
+    expect(out.result).toBe('finish recorded: handled — gone');
+  });
+
+  it('rejects handled when the latest observation saw no consent banner', async () => {
+    const doc = mount('<main><h1>Hi</h1></main>');
+    const ctx = makeCtx(doc);
+    await run('observe_page', {}, ctx);
+    await run('verify_dismissed', {}, ctx);
+    const out = await run('finish', { outcome: 'handled', reason: 'gone' }, ctx);
+    expect(out.ok).toBe(false);
+    expect(out.result).toContain('no consent banner');
+  });
+
+  it('allows unhandled and failed without verification', async () => {
+    const ctx = makeCtx(mount(BANNER));
+    const u = await run('finish', { outcome: 'unhandled', reason: 'no-banner: none' }, ctx);
+    expect(u.ok).toBe(true);
+    const f = await run('finish', { outcome: 'failed', reason: 'stuck' }, ctx);
+    expect(f.ok).toBe(true);
+  });
+});
+
 describe('Part-6 ergonomics: nothing crashes, failures become messages', () => {
-  it('safeRun converts a throwing tool into an error message', () => {
+  it('safeRun converts a throwing tool into an error message', async () => {
     const boom: ToolSpec = {
       name: 'boom',
       description: 'test tool that throws',
@@ -299,12 +382,27 @@ describe('Part-6 ergonomics: nothing crashes, failures become messages', () => {
         throw new Error('kaboom');
       },
     };
-    const out = safeRun(boom, {}, makeCtx(mount(BANNER)));
+    const out = await safeRun(boom, {}, makeCtx(mount(BANNER)));
     expect(out.ok).toBe(false);
     expect(out.result).toBe('Error: tool "boom" failed unexpectedly — kaboom.');
   });
 
-  it('every tool survives a sweep of junk args without throwing', () => {
+  it('safeRun converts an async rejection into an error message', async () => {
+    const boom: ToolSpec = {
+      name: 'async-boom',
+      description: 'test tool that rejects asynchronously',
+      argsSchema: '{}',
+      async run(): Promise<{ ok: boolean; result: unknown }> {
+        await Promise.resolve();
+        throw new Error('async kaboom');
+      },
+    };
+    const out = await safeRun(boom, {}, makeCtx(mount(BANNER)));
+    expect(out.ok).toBe(false);
+    expect(out.result).toBe('Error: tool "async-boom" failed unexpectedly — async kaboom.');
+  });
+
+  it('every tool survives a sweep of junk args without throwing', async () => {
     const doc = mount(BANNER);
     const junk: unknown[] = [
       undefined,
@@ -320,8 +418,7 @@ describe('Part-6 ergonomics: nothing crashes, failures become messages', () => {
     for (const tool of TOOLS) {
       for (const args of junk) {
         const ctx = makeCtx(doc);
-        safeRun(tool, args, ctx); // must not throw
-        const out = safeRun(tool, args, ctx);
+        const out = await safeRun(tool, args, ctx);
         expect(typeof out.result).toBeDefined();
         expect(typeof out.ok).toBe('boolean');
       }

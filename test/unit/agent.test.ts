@@ -16,6 +16,11 @@ const BANNER = `
 
 const mount = (html: string): Document => {
   document.body.innerHTML = html;
+  // Simulate real banner behavior: clicking a consent button dismisses the banner
+  // so verify_dismissed can confirm the dismissal.
+  for (const button of document.querySelectorAll('#cookie-banner button')) {
+    button.addEventListener('click', () => document.querySelector('#cookie-banner')?.remove());
+  }
   return document;
 };
 
@@ -144,11 +149,13 @@ describe('agent loop', () => {
     const llm = createFakeLlm([
       'I will now click the reject button', // not JSON
       step('ok now', 'observe_page', {}),
+      step('click reject', 'click_element', { index: 0 }),
+      step('verify', 'verify_dismissed', {}),
       step('done', 'finish', { outcome: 'handled', reason: 'r' }),
     ]);
     const result = await makeAgent(doc, llm.chat).run();
     expect(result.outcome).toBe('handled');
-    expect(result.steps).toHaveLength(3);
+    expect(result.steps).toHaveLength(5);
     expect(result.steps[0].tool).toBe('<parse-error>');
     // The corrective instruction is in the history of call 2 (4 messages: system, task, raw, corrective).
     expect(llm.calls[1][3].content).toContain('not valid JSON');
@@ -172,6 +179,7 @@ describe('agent loop', () => {
       step('click blindly', 'click_element', { index: 0 }), // no snapshot yet -> error
       step('observe first', 'observe_page', {}),
       step('now click', 'click_element', { index: 0 }),
+      step('verify', 'verify_dismissed', {}),
       step('done', 'finish', { outcome: 'handled', reason: 'r' }),
     ]);
     const result = await makeAgent(doc, llm.chat).run();
@@ -179,7 +187,7 @@ describe('agent loop', () => {
       'Error: no snapshot recorded yet — call observe_page first.',
     );
     expect(result.outcome).toBe('handled');
-    expect(result.steps).toHaveLength(4);
+    expect(result.steps).toHaveLength(5);
   });
 
   it('Part-6: an invalid finish gets an error and another turn', async () => {
@@ -227,7 +235,7 @@ describe('agent loop', () => {
     const seen: AgentStep[] = [];
     const llm = createFakeLlm([
       step('a', 'observe_page', {}),
-      step('b', 'finish', { outcome: 'handled', reason: 'r' }),
+      step('b', 'finish', { outcome: 'unhandled', reason: 'r' }),
     ]);
     const result = await makeAgent(doc, llm.chat, { onStep: (s) => seen.push(s) }).run();
     expect(seen).toHaveLength(2);
@@ -239,7 +247,7 @@ describe('agent loop', () => {
     const doc = mount(BANNER);
     const responses = [
       step('I see a banner', 'observe_page', {}),
-      step('done', 'finish', { outcome: 'handled', reason: 'r' }),
+      step('done', 'finish', { outcome: 'unhandled', reason: 'r' }),
     ];
     const llm = createFakeLlm(responses);
     const result = await makeAgent(doc, llm.chat).run();
@@ -249,7 +257,7 @@ describe('agent loop', () => {
   it('records the invalid raw text on a parse-error step', async () => {
     const doc = mount(BANNER);
     const bad = 'I will now click the reject button';
-    const llm = createFakeLlm([bad, step('ok', 'finish', { outcome: 'handled', reason: 'r' })]);
+    const llm = createFakeLlm([bad, step('ok', 'finish', { outcome: 'unhandled', reason: 'r' })]);
     const result = await makeAgent(doc, llm.chat).run();
     expect(result.steps[0].tool).toBe('<parse-error>');
     expect(result.steps[0].raw).toBe(bad);
