@@ -110,6 +110,12 @@ el.save.addEventListener('click', () => {
       setTimeout(() => {
         el.save.textContent = 'Save settings';
       }, 1200);
+    })
+    .catch((e) => {
+      el.save.textContent = `Save failed: ${e instanceof Error ? e.message : String(e)}`;
+      setTimeout(() => {
+        el.save.textContent = 'Save settings';
+      }, 2500);
     });
 });
 
@@ -123,6 +129,7 @@ el.runNow.addEventListener('click', () => {
         el.runNow.textContent = r?.ok
           ? 'Running… see Agent runs'
           : `Not started: ${r?.reason ?? 'unknown'}`;
+        if (r?.ok) void storage.getRuns().then(renderRuns);
       })
       .catch(() => {
         el.runNow.textContent = 'Could not reach the page';
@@ -135,11 +142,12 @@ el.refresh.addEventListener('click', () => {
 });
 
 el.export.addEventListener('click', () => {
-  void storage.getRuns(1000).then((runs) => {
+  void storage.getRuns().then((runs) => {
     const blob = new Blob([JSON.stringify(runs, null, 2)], { type: 'application/json' });
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = 'agent-runs.json';
+    a.download = `agent-runs-${stamp}.json`;
     a.click();
     URL.revokeObjectURL(a.href);
   });

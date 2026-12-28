@@ -11,6 +11,7 @@ import { DEFAULT_SETTINGS } from '../../src/shared/config';
 import { createChatClient } from '../../src/shared/llm-client';
 
 const LIVE = process.env.LIVE_QA === '1';
+const TRACE_PATH = process.env.QA_TRACE_PATH ?? 'qa-trace.json';
 
 describe.skipIf(!LIVE)('live agent smoke (LIVE_QA=1)', () => {
   it('runs a full observe -> act -> verify -> finish loop against the real endpoint', async () => {
@@ -56,9 +57,13 @@ describe.skipIf(!LIVE)('live agent smoke (LIVE_QA=1)', () => {
       2,
     );
     console.log(trace);
-    writeFileSync('qa-trace.json', trace);
+    writeFileSync(TRACE_PATH, trace);
 
     expect(['handled', 'unhandled', 'failed']).toContain(result.outcome);
     expect(result.steps.length).toBeGreaterThanOrEqual(1);
+    expect(result.steps.some((s) => s.tool === 'observe_page')).toBe(true);
+    expect(result.steps.some((s) => s.tool === 'finish')).toBe(true);
+    const observeStep = result.steps.find((s) => s.tool === 'observe_page');
+    expect(observeStep?.observedHasBanner).toBe(true);
   }, 180_000);
 });

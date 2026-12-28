@@ -5,11 +5,13 @@ hardcoded rules. The agent observes the page, reasons step by step, acts through
 tools, verifies the result, and finishes. Every step is shown in a live trace and logged
 completely, so you can see exactly what the agent thought, called, and got back.
 
-There is **no deterministic detection logic** in this repo: no selector rules, no CMP API hooks,
-no phrase heuristics. The LLM is the only brain. The backend is configurable — by default it
-points at the maintainer's vLLM endpoint on the local network (`http://10.0.0.245:18400/v1`,
-model `qwen4-35b`), and any
-OpenAI-compatible local (Ollama, LM Studio) or cloud API works.
+The **LLM is the only decision-maker**: there are no selector rules for acting, no CMP API hooks,
+and no phrase heuristics that decide consent. Deterministic code is limited to observation
+scoping (consent-looking container vocabulary), safety rails (Accept-all deny phrases,
+disabled/navigation checks), and a cheap DOM hint scan that only gates late-banner retry timing.
+The backend is configurable — by default it points at the maintainer's vLLM endpoint on the local
+network (`http://10.0.0.245:18400/v1`, model `qwen4-35b`), and any OpenAI-compatible local
+(Ollama, LM Studio) or cloud API works.
 
 If the agent cannot safely handle a banner, it does nothing and logs the run as `unhandled` or
 `failed` — it never guesses with "Accept all" (that click is refused by the tools unless your
@@ -149,7 +151,7 @@ timing and makes no consent decision itself (the LLM still decides everything on
 ## Development
 
 ```sh
-pnpm test          # 84 unit tests (vitest + jsdom; scripted fake LLM — no network)
+pnpm test          # 150 unit tests (vitest + jsdom; scripted fake LLM — no network)
 pnpm typecheck     # tsc --noEmit
 pnpm lint          # eslint
 pnpm format        # prettier --write
@@ -176,13 +178,15 @@ Before releasing: bump `version` in `manifest.json` (and `package.json` to match
 
 `LIVE_QA=1 pnpm exec vitest run test/live/agent-live.test.ts` runs the real agent loop
 (real LLM client + tools, no mocks) against the configured endpoint with a synthetic fixture
-banner, and writes the full trace to `qa-trace.json` (gitignored). Skipped in normal offline
-test runs.
+banner, asserts the observe → finish flow, and writes the full trace to `qa-trace.json`
+(gitignored; override the path with `QA_TRACE_PATH=...`). Skipped in normal offline test runs.
 
 ## Known limitations
 
 - **Main frame only.** Banners inside cross-origin iframes are not seen (content script runs in
   the top frame). Open shadow roots in the top frame are traversed; closed shadow roots are not.
+- **Visibility.** Detection is style-based (display, visibility, opacity); elements hidden only
+  by offscreen geometry are treated as visible because a layout engine is not used.
 - **Late banners.** The auto-run fires ~1.2s after load; bounded hint checks (+4 s, +9 s) catch
   banners injected by then when consent-looking containers exist. Banners injected after that
   budget are missed until you use "Run on this page" or reload.

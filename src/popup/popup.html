@@ -83,10 +83,10 @@
   <body>
     <main>
       <h1>Cookie Consent Agent</h1>
-      <label class="row"
+      <label class="row" for="enabled"
         ><input type="checkbox" id="enabled" /> Enabled (runs on pages you visit)</label
       >
-      <label>
+      <label for="action">
         Desired action
         <select id="action">
           <option value="reject">Reject non-essential (recommended)</option>
@@ -98,14 +98,14 @@
       <button id="run-now">Run on this page</button>
 
       <h2>LLM backend</h2>
-      <label
+      <label for="baseUrl"
         >Base URL <input id="baseUrl" type="text" placeholder="http://10.0.0.245:18400/v1"
       /></label>
-      <label
+      <label for="apiKey"
         >API key <input id="apiKey" type="password" placeholder="(optional for local endpoints)"
       /></label>
-      <label>Model <input id="model" type="text" placeholder="qwen4-35b" /></label>
-      <label
+      <label for="model">Model <input id="model" type="text" placeholder="qwen4-35b" /></label>
+      <label for="reasoningEffort"
         >Reasoning effort
         <input id="reasoningEffort" type="text" placeholder="optional (blank = auto)"
       /></label>

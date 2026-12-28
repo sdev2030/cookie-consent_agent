@@ -486,7 +486,8 @@ describe('Part-6 ergonomics: nothing crashes, failures become messages', () => {
       for (const args of junk) {
         const ctx = makeCtx(doc);
         const out = await safeRun(tool, args, ctx);
-        expect(typeof out.result).toBeDefined();
+        expect(out.result).toBeDefined();
+        expect(out.result).not.toBeNull();
         expect(typeof out.ok).toBe('boolean');
       }
     }
