@@ -12,7 +12,7 @@
 import { MIN_ITERATIONS } from '../shared/config';
 import type { ConsentAction, Observation } from '../shared/types';
 import { isVisible, sleep } from './dom';
-import { containerHint, observe } from './snapshot';
+import { containerHint, isVisibleConsentContainer, observe } from './snapshot';
 
 export interface ToolState {
   observation: Observation | null;
@@ -204,7 +204,7 @@ async function verifyDismissed(_args: unknown, ctx: ToolContext): Promise<ToolOu
   const pollMs = Math.max(1, ctx.verifyPollIntervalMs ?? VERIFY_POLL_INTERVAL_MS);
   const deadline = Date.now() + timeoutMs;
   for (;;) {
-    const still = st.containers.filter((c) => c.isConnected && isVisible(c));
+    const still = st.containers.filter((c) => c.isConnected && isVisibleConsentContainer(c));
     if (still.length === 0) {
       st.verifiedDismissed = true;
       return {

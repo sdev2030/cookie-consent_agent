@@ -15,6 +15,9 @@ const CONSENT_VOCAB =
 
 const INTERACTIVE = 'button, a, [role="button"], input';
 
+const isDocumentRoot = (el: Element): boolean =>
+  el.tagName === 'HTML' || el.tagName === 'HEAD' || el.tagName === 'BODY';
+
 export const MAX_ELEMENTS = 30;
 export const TEXT_MAX = 80;
 const SUMMARY_MAX = 120;
@@ -37,6 +40,7 @@ export function containerHint(el: Element): string {
 
 function isConsentContainer(el: Element): boolean {
   if (el.closest('footer')) return false; // footer cookie statements are not banners
+  if (isDocumentRoot(el)) return false; // page-wide classes like onetrust-box-closed are not banners
   const hint = `${el.id} ${el.getAttribute('class') ?? ''}`.toLowerCase();
   if (CONSENT_VOCAB.test(hint)) return true;
   return el.getAttribute('role') === 'dialog' || el.getAttribute('aria-modal') === 'true';
@@ -73,6 +77,21 @@ function composedParent(el: Element): Element | null {
   return host ?? null;
 }
 
+/**
+ * A consent container counts as visible UI only when it itself is visible and
+ * has visible content: either the container is interactive, or at least one
+ * descendant is visible. This avoids treating persistent wrappers (e.g.
+ * OneTrust's #onetrust-consent-sdk after its banner child is hidden) as banners.
+ */
+export function isVisibleConsentContainer(el: Element): boolean {
+  if (!isVisible(el)) return false;
+  if (el.matches(INTERACTIVE)) return true;
+  for (const child of walkDescendants(el)) {
+    if (isVisible(child)) return true;
+  }
+  return false;
+}
+
 function isDescendantOf(el: Element, ancestor: Element): boolean {
   for (let node: Element | null = el; node; node = composedParent(node)) {
     if (node === ancestor) return true;
@@ -105,7 +124,7 @@ export function observe(doc: Document): ObservationResult {
   for (const el of walkDescendants(doc)) {
     if (!isConsentContainer(el)) continue;
     if (containers.some((c) => isDescendantOf(el, c))) continue;
-    if (isVisible(el)) containers.push(el);
+    if (isVisibleConsentContainer(el)) containers.push(el);
   }
 
   const elements: Element[] = [];

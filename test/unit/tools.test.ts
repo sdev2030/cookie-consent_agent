@@ -343,6 +343,19 @@ describe('verify_dismissed', () => {
     expect((out.result as { dismissed: boolean }).dismissed).toBe(true);
   });
 
+  it('reports dismissed when a wrapper stays visible but its banner child is hidden', async () => {
+    const doc = mount(`
+      <div id="onetrust-consent-sdk">
+        <div id="onetrust-banner-sdk"><button>Reject</button></div>
+      </div>`);
+    const ctx = makeCtx(doc);
+    await run('observe_page', {}, ctx);
+    expect(ctx.state.containers.map((c) => c.id)).toEqual(['onetrust-consent-sdk']);
+    (doc.querySelector('#onetrust-banner-sdk') as HTMLElement).style.display = 'none';
+    const out = await run('verify_dismissed', {}, ctx);
+    expect(out.result).toEqual({ dismissed: true, stillVisible: [] });
+  });
+
   it('waits briefly for a container dismissed asynchronously after a click', async () => {
     const doc = mount(BANNER);
     const ctx = makeCtx(doc, 'reject', { verifyTimeoutMs: 400, verifyPollIntervalMs: 10 });

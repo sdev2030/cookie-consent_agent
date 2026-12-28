@@ -161,7 +161,7 @@ timing and makes no consent decision itself (the LLM still decides everything on
 ## Development
 
 ```sh
-pnpm test          # 168 unit tests (vitest + jsdom; scripted fake LLM — no network)
+pnpm test          # 171 unit tests (vitest + jsdom; scripted fake LLM — no network)
 pnpm typecheck     # tsc --noEmit
 pnpm lint          # eslint
 pnpm format        # prettier --write
@@ -197,6 +197,10 @@ banner, asserts the observe → finish flow, and writes the full trace to `qa-tr
   the top frame). Open shadow roots in the top frame are traversed; closed shadow roots are not.
 - **Visibility.** Detection is style-based (display, visibility, opacity); elements hidden only
   by offscreen geometry are treated as visible because a layout engine is not used.
+- **Observation scope.** Consent containers are narrowed by id/class vocabulary + dialog semantics.
+  Structural roots (`html`/`head`/`body`) are never treated as consent containers, and a
+  persistent wrapper with no visible descendants (e.g. OneTrust's `#onetrust-consent-sdk` after
+  its banner child is hidden) is treated as dismissed rather than an active banner.
 - **Late banners.** The auto-run fires ~1.2s after load; bounded hint checks (+4 s, +9 s) catch
   banners injected by then when consent-looking containers exist. Banners injected after that
   budget are missed until you use "Run on this page" or reload.

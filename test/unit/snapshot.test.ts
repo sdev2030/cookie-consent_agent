@@ -102,6 +102,32 @@ describe('observe', () => {
     expect(observation.elements.map((e) => e.tag)).toEqual(['button', 'input', 'a', 'input']);
   });
 
+  it('ignores consent wrapper containers whose banner children are hidden', () => {
+    const doc = mount(`
+      <div id="onetrust-consent-sdk">
+        <div id="onetrust-banner-sdk" style="display:none"><button>Reject</button></div>
+      </div>`);
+    const result = observe(doc);
+    expect(result.observation.hasBanner).toBe(false);
+    expect(result.observation.bannerSummary).toBe('');
+    expect(result.observation.elements).toEqual([]);
+    expect(result.containers).toEqual([]);
+    expect(hasConsentCandidates(doc)).toBe(true);
+  });
+
+  it('ignores structural document roots even when their classes match consent vocabulary', () => {
+    const doc = mount('<main><button>Buy now</button></main>');
+    document.documentElement.className = 'festive-startpage onetrust-box-closed';
+    expect(observe(doc).observation.hasBanner).toBe(false);
+    expect(observe(doc).observation.bannerSummary).toBe('');
+    expect(hasConsentCandidates(doc)).toBe(false);
+    document.body.className = 'cookie-consent-page';
+    expect(observe(doc).observation.hasBanner).toBe(false);
+    expect(hasConsentCandidates(doc)).toBe(false);
+    document.documentElement.className = '';
+    document.body.className = '';
+  });
+
   it('finds consent containers and controls inside open shadow roots', () => {
     document.body.innerHTML = '';
     const host = document.createElement('div');
