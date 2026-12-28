@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { createFakeLlm } from '../helpers/fake-llm';
 import {
+  ARGS_MAX,
+  RAW_MAX,
+  RESULT_FULL_MAX,
   RESULT_MAX,
+  THOUGHT_MAX,
   buildSystemPrompt,
   createAgent,
   parseStepResponse,
@@ -215,7 +219,7 @@ describe('agent loop', () => {
     expect(result.steps[0].raw).toBeUndefined(); // no response ever arrived
   });
 
-  it('truncates oversized step results to RESULT_MAX', async () => {
+  it('keeps a truncated result preview separate from the full result', async () => {
     const buttons = Array.from(
       { length: 30 },
       (_, i) => `<button>${'y'.repeat(80)}${i}</button>`,
@@ -226,8 +230,51 @@ describe('agent loop', () => {
       step('done', 'finish', { outcome: 'unhandled', reason: 'r' }),
     ]);
     const result = await makeAgent(doc, llm.chat).run();
-    expect(result.steps[0].result.length).toBeLessThanOrEqual(RESULT_MAX);
-    expect(result.steps[0].result.length).toBeGreaterThan(RESULT_MAX - 50);
+    const stepResult = result.steps[0];
+    expect(stepResult.result.length).toBeLessThanOrEqual(RESULT_MAX);
+    expect(stepResult.result.length).toBeGreaterThan(RESULT_MAX - 50);
+    expect(stepResult.result).toContain('[truncated');
+    expect(stepResult.resultFull).toBeDefined();
+    expect(stepResult.resultFull!.length).toBeGreaterThan(RESULT_MAX);
+    expect(stepResult.resultFull!.length).toBeLessThanOrEqual(RESULT_FULL_MAX);
+    const observation = JSON.parse(stepResult.resultFull!);
+    expect(observation.elements).toHaveLength(30);
+  });
+
+  it('caps oversized raw, thought and args fields with explicit truncation markers', async () => {
+    const doc = mount(BANNER);
+    const hugeThought = 'x'.repeat(RAW_MAX + 1000);
+    const hugeArgs = { blob: 'y'.repeat(ARGS_MAX + 500) };
+    const raw = JSON.stringify({ thought: hugeThought, tool: 'observe_page', args: hugeArgs });
+    const llm = createFakeLlm([raw, step('done', 'finish', { outcome: 'unhandled', reason: 'r' })]);
+    const result = await makeAgent(doc, llm.chat).run();
+    const stepResult = result.steps[0];
+    expect(stepResult.rawResponseChars).toBe(raw.length);
+    expect(stepResult.raw!.length).toBeLessThanOrEqual(RAW_MAX);
+    expect(stepResult.raw).toContain('[truncated');
+    expect(stepResult.thought.length).toBeLessThanOrEqual(THOUGHT_MAX);
+    expect(stepResult.thought).toContain('[truncated');
+    expect(typeof stepResult.args).toBe('string');
+    expect((stepResult.args as string).length).toBeLessThanOrEqual(ARGS_MAX);
+    expect(stepResult.args).toContain('[truncated');
+    expect(stepResult.observedHasBanner).toBe(true);
+  });
+
+  it('caps resultFull with a truncation marker when the full tool output is huge', async () => {
+    const doc = mount(BANNER);
+    const hugeArgs = { index: 'not-an-integer', note: 'z'.repeat(20000) };
+    const llm = createFakeLlm([
+      step('look', 'observe_page', {}),
+      JSON.stringify({ thought: 'click with junk args', tool: 'click_element', args: hugeArgs }),
+      step('done', 'finish', { outcome: 'unhandled', reason: 'r' }),
+    ]);
+    const result = await makeAgent(doc, llm.chat).run();
+    const clickStep = result.steps[1];
+    expect(clickStep.result.length).toBeLessThanOrEqual(RESULT_MAX);
+    expect(clickStep.result).toContain('[truncated');
+    expect(clickStep.resultFull).toBeDefined();
+    expect(clickStep.resultFull!.length).toBeLessThanOrEqual(RESULT_FULL_MAX);
+    expect(clickStep.resultFull).toContain('[truncated');
   });
 
   it('fires onStep once per step with the logged shape', async () => {
@@ -261,6 +308,25 @@ describe('agent loop', () => {
     const result = await makeAgent(doc, llm.chat).run();
     expect(result.steps[0].tool).toBe('<parse-error>');
     expect(result.steps[0].raw).toBe(bad);
+  });
+
+  it('records the structured observation verdict on observe_page steps', async () => {
+    const bannerDoc = mount(BANNER);
+    const bannerLlm = createFakeLlm([
+      step('look', 'observe_page', {}),
+      step('done', 'finish', { outcome: 'unhandled', reason: 'r' }),
+    ]);
+    const bannerResult = await makeAgent(bannerDoc, bannerLlm.chat).run();
+    expect(bannerResult.steps[0].observedHasBanner).toBe(true);
+    expect(bannerResult.steps[1].observedHasBanner).toBeUndefined();
+
+    const plainDoc = mount('<main><h1>Hi</h1></main>');
+    const plainLlm = createFakeLlm([
+      step('look', 'observe_page', {}),
+      step('done', 'finish', { outcome: 'unhandled', reason: 'no-banner: none' }),
+    ]);
+    const plainResult = await makeAgent(plainDoc, plainLlm.chat).run();
+    expect(plainResult.steps[0].observedHasBanner).toBe(false);
   });
 
   it('exposes the initial messages (system + task) matching the first query', async () => {

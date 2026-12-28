@@ -26,6 +26,16 @@ const clampIterations = (n: unknown): number => {
   return Math.min(MAX_ITERATIONS, Math.max(1, v));
 };
 
+const CONSENT_ACTIONS: readonly ConsentAction[] = [
+  'reject',
+  'accept-necessary',
+  'accept-all',
+  'none',
+];
+
+const isConsentAction = (v: unknown): v is ConsentAction =>
+  typeof v === 'string' && CONSENT_ACTIONS.includes(v as ConsentAction);
+
 const trimOr = (value: unknown, fallback: string): string => {
   const v = typeof value === 'string' ? value.trim() : '';
   return v || fallback;
@@ -43,7 +53,7 @@ export function sanitizeSettings(patch: SettingsPatch = {}): Settings {
   const apiKey = trimOr(llmPatch.apiKey, '');
   return {
     enabled: typeof patch.enabled === 'boolean' ? patch.enabled : base.enabled,
-    defaultAction: (patch.defaultAction ?? base.defaultAction) as ConsentAction,
+    defaultAction: isConsentAction(patch.defaultAction) ? patch.defaultAction : base.defaultAction,
     llm: {
       baseUrl: trimOr(llmPatch.baseUrl, base.llm.baseUrl),
       apiKey: apiKey || undefined,

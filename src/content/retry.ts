@@ -10,15 +10,15 @@ import type { RunLog } from '../shared/types';
 export const RETRY_DELAYS_MS = [4000, 9000];
 
 /**
- * True when the run's last observation saw no consent banner. `hasBanner` is
- * the first key of the observation JSON, so it survives the 2KB result
- * truncation applied before logging.
+ * True when the run's last observation reported no consent banner, using the
+ * structured `observedHasBanner` verdict recorded on observe_page steps rather
+ * than parsing the truncated display result.
  */
 export function sawNoBanner(run: RunLog): boolean {
   for (let i = run.steps.length - 1; i >= 0; i--) {
     const step = run.steps[i];
     if (step.tool === 'observe_page') {
-      return step.result.includes('"hasBanner":false');
+      return step.observedHasBanner === false;
     }
   }
   return false;

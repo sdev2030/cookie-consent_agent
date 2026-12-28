@@ -13,7 +13,7 @@ const okResponse = (content: string): Response =>
     ok: true,
     status: 200,
     json: async () => ({ choices: [{ message: { content } }] }),
-    text: async () => '',
+    text: async () => JSON.stringify({ choices: [{ message: { content } }] }),
   }) as unknown as Response;
 
 const errResponse = (status: number, body = ''): Response =>
@@ -143,21 +143,42 @@ describe('createChatClient', () => {
     expect(calls).toBe(1);
   });
 
-  it('rejects a malformed 200 body without retrying', async () => {
+  it('retries a malformed 200 body once and reports a bounded body excerpt', async () => {
     let calls = 0;
+    const body = JSON.stringify({ data: 'not chat completions' });
     const fetchFn = async (): Promise<Response> => {
       calls += 1;
       return {
         ok: true,
         status: 200,
-        json: async () => ({ data: 'not chat completions' }),
-        text: async () => '',
+        json: async () => JSON.parse(body),
+        text: async () => body,
       } as unknown as Response;
     };
     await expect(createChatClient(config, { fetchFn: asFetch(fetchFn) })(messages)).rejects.toThrow(
-      /unusable/,
+      /unusable.*missing choices\[0\]\.message\.content.*not chat completions/i,
     );
-    expect(calls).toBe(1);
+    expect(calls).toBe(2);
+  });
+
+  it('retries a non-JSON 200 body once and reports the body excerpt', async () => {
+    let calls = 0;
+    const body = '<html>bad gateway page</html>';
+    const fetchFn = async (): Promise<Response> => {
+      calls += 1;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => {
+          throw new SyntaxError('Unexpected token');
+        },
+        text: async () => body,
+      } as unknown as Response;
+    };
+    await expect(createChatClient(config, { fetchFn: asFetch(fetchFn) })(messages)).rejects.toThrow(
+      /unusable.*body was not JSON.*bad gateway page/i,
+    );
+    expect(calls).toBe(2);
   });
 
   it('retries network errors (timeouts) once', async () => {

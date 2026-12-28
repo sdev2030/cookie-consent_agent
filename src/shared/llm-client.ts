@@ -5,7 +5,7 @@
 import type { ChatMessage, LlmConfig } from './types';
 
 export const REQUEST_TIMEOUT_MS = 30_000;
-const MAX_ATTEMPTS = 2; // one retry, on 5xx/timeout only (plan §5)
+const MAX_ATTEMPTS = 2; // one retry, on 5xx/timeout/malformed 200 (plan §5)
 
 export interface LlmClientDeps {
   fetchFn?: typeof fetch;
@@ -54,16 +54,20 @@ export function createChatClient(config: LlmConfig, deps: LlmClientDeps = {}) {
         throw new Error(`Error: LLM endpoint returned HTTP ${res.status} — ${text.slice(0, 200)}`);
       }
 
+      const bodyText = await res.text().catch(() => '');
+      const excerpt = bodyText.slice(0, 200) || '(empty body)';
       let json: unknown;
       try {
-        json = await res.json();
+        json = JSON.parse(bodyText);
       } catch {
-        throw new Error('Error: LLM response unusable — body was not JSON.');
+        lastError = `Error: LLM response unusable — body was not JSON; body: ${excerpt}`;
+        continue; // malformed payload — retry once
       }
       const rec = json as { choices?: { message?: { content?: unknown } }[] } | null;
       const content = rec?.choices?.[0]?.message?.content;
       if (typeof content !== 'string') {
-        throw new Error('Error: LLM response unusable — missing choices[0].message.content.');
+        lastError = `Error: LLM response unusable — missing choices[0].message.content; body: ${excerpt}`;
+        continue; // malformed payload — retry once
       }
       return content;
     }

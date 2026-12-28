@@ -61,11 +61,15 @@ export interface AgentStep {
   thought: string; // the model's reasoning for this step — displayed verbatim
   tool: string;
   args: unknown;
-  result: string; // tool output or error string (truncated)
+  result: string; // preview of tool output or error string (truncated with marker)
+  /** Full tool output when the preview was truncated (capped with marker). */
+  resultFull?: string;
   durationMs: number;
   historyMessages: number; // messages resent in the query that produced this step
   rawResponseChars: number;
-  /** The model's verbatim response for this step (absent when none arrived). */
+  /** Structured observe_page verdict (false = no banner seen); drives retry checks. */
+  observedHasBanner?: boolean;
+  /** The model's verbatim response for this step (absent when no response arrived; capped with marker at RAW_MAX). */
   raw?: string;
 }
 

@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import type { AgentStep, RunLog } from '../../src/shared/types';
 import { nextRetryDelay, RETRY_DELAYS_MS, sawNoBanner, shouldRetry } from '../../src/content/retry';
 
-function observeStep(result: string): AgentStep {
+function observeStep(observedHasBanner?: boolean, result = ''): AgentStep {
   return {
     iteration: 1,
     ts: 0,
@@ -19,6 +19,7 @@ function observeStep(result: string): AgentStep {
     durationMs: 0,
     historyMessages: 2,
     rawResponseChars: 10,
+    observedHasBanner,
   };
 }
 
@@ -37,19 +38,19 @@ const NO_BANNER_JSON = '{"hasBanner":false,"bannerSummary":"","elements":[]}';
 const BANNER_JSON = '{"hasBanner":true,"bannerSummary":"#cookie-banner","elements":[{"index":0}]}';
 
 describe('sawNoBanner', () => {
-  it('is true when the last observation reported hasBanner:false', () => {
-    const run = makeRun({ steps: [observeStep(NO_BANNER_JSON)] });
+  it('is true when the last observation verdict is observedHasBanner:false', () => {
+    const run = makeRun({ steps: [observeStep(false, NO_BANNER_JSON)] });
     expect(sawNoBanner(run)).toBe(true);
   });
 
-  it('is false when the observation saw a banner', () => {
-    const run = makeRun({ steps: [observeStep(BANNER_JSON)] });
+  it('is false when the observation verdict is observedHasBanner:true', () => {
+    const run = makeRun({ steps: [observeStep(true, BANNER_JSON)] });
     expect(sawNoBanner(run)).toBe(false);
   });
 
   it('uses the LAST observation when there are several', () => {
     const run = makeRun({
-      steps: [observeStep(BANNER_JSON), observeStep(NO_BANNER_JSON)],
+      steps: [observeStep(true, BANNER_JSON), observeStep(false, NO_BANNER_JSON)],
     });
     expect(sawNoBanner(run)).toBe(true);
   });
@@ -59,15 +60,16 @@ describe('sawNoBanner', () => {
     expect(sawNoBanner(run)).toBe(false);
   });
 
-  it('survives the 2KB result truncation (hasBanner is the first key)', () => {
-    const truncated = `{"hasBanner":false,"bannerSummary":"${'x'.repeat(3000)}`.slice(0, 2000);
-    const run = makeRun({ steps: [observeStep(truncated)] });
+  it('uses the structured verdict, not the result text', () => {
+    const run = makeRun({ steps: [observeStep(false, 'Observation omitted from the preview')] });
     expect(sawNoBanner(run)).toBe(true);
+    const legacy = makeRun({ steps: [observeStep(undefined, NO_BANNER_JSON)] });
+    expect(sawNoBanner(legacy)).toBe(false);
   });
 });
 
 describe('shouldRetry', () => {
-  const noBannerRun = makeRun({ steps: [observeStep(NO_BANNER_JSON)] });
+  const noBannerRun = makeRun({ steps: [observeStep(false, NO_BANNER_JSON)] });
 
   it('retries an unhandled run that saw no banner', () => {
     expect(shouldRetry(noBannerRun, 0)).toBe(true);
@@ -86,7 +88,7 @@ describe('shouldRetry', () => {
   });
 
   it('does not retry when a banner was seen (nothing late to catch)', () => {
-    const run = makeRun({ steps: [observeStep(BANNER_JSON)] });
+    const run = makeRun({ steps: [observeStep(true, BANNER_JSON)] });
     expect(shouldRetry(run, 0)).toBe(false);
   });
 });

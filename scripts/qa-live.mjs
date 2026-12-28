@@ -178,8 +178,7 @@ async function probeSite(extId, label, url, loads) {
     // complete; stop once no further retry can be scheduled. Note: runs are
     // stored newest-first, so fresh[0] is the newest and fresh.at(-1) the auto.
     const lastObserve = (run) => [...run.steps].reverse().find((s) => s.tool === 'observe_page');
-    const observedNoBanner = (run) =>
-      lastObserve(run)?.result.includes('"hasBanner":false') ?? false;
+    const observedNoBanner = (run) => lastObserve(run)?.observedHasBanner === false;
     const auto = fresh.at(-1);
     if (fresh.length && auto.outcome === 'unhandled' && observedNoBanner(auto)) {
       const retryDeadline = Date.now() + 60000;

@@ -97,6 +97,10 @@ the toolbar icon to open the popup:
   first query) and every step's `raw` response, so any query's full content is reconstructable.
   **Clear log** empties it. **Refresh** re-reads the log without reopening the popup.
 
+  Oversized fields are capped with an explicit `[truncated N chars]` marker to protect browser
+  storage (raw response 20k, thought 5k, args 2k, result preview 2k, full result 8k); normal
+  traces are unchanged.
+
 A note on repeated testing: once the agent (or you) has answered a site's consent prompt, the
 site stores that choice — reloads then legitimately finish `unhandled` with a `no-banner:`
 reason, because there is nothing left to click. To re-test the handling flow on the same

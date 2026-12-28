@@ -7,11 +7,26 @@
 // the model gets another turn until it finishes or the iteration cap is hit.
 
 import { MAX_ITERATIONS } from '../shared/config';
-import type { AgentStep, ChatFn, ChatMessage, ConsentAction, RunOutcome } from '../shared/types';
+import type {
+  AgentStep,
+  ChatFn,
+  ChatMessage,
+  ConsentAction,
+  Observation,
+  RunOutcome,
+} from '../shared/types';
 import { TOOLS, getTool, safeRun, unknownToolError, type ToolContext } from './tools';
 
-/** Step results are truncated to this many characters before logging (plan §6: 2KB). */
+/** Result preview cap before logging (plan §6: 2KB). */
 export const RESULT_MAX = 2000;
+/** Full tool result cap when the preview was truncated. */
+export const RESULT_FULL_MAX = 8000;
+/** Raw model response cap; oversized responses carry an explicit marker. */
+export const RAW_MAX = 20_000;
+/** Thought cap; oversized thoughts carry an explicit marker. */
+export const THOUGHT_MAX = 5000;
+/** Args serialization cap; oversized args are stored as truncated text. */
+export const ARGS_MAX = 2000;
 
 const ACTION_LABELS: Record<ConsentAction, string> = {
   reject: 'reject non-essential',
@@ -74,10 +89,36 @@ export function parseStepResponse(raw: string): ParsedStep | null {
   }
 }
 
-const truncate = (s: string): string => (s.length > RESULT_MAX ? s.slice(0, RESULT_MAX) : s);
+const truncateWithMarker = (value: string, max: number): string => {
+  if (value.length <= max) return value;
+  const marker = `\n[truncated ${value.length - max} chars]`;
+  if (marker.length >= max) return marker.slice(0, max);
+  return `${value.slice(0, max - marker.length)}${marker}`;
+};
 
-const resultToString = (r: unknown): string =>
-  truncate(typeof r === 'string' ? r : JSON.stringify(r));
+const serializeResult = (r: unknown): string => {
+  if (typeof r === 'string') return r;
+  try {
+    return JSON.stringify(r) ?? String(r);
+  } catch {
+    return String(r);
+  }
+};
+
+const resultToString = (r: unknown): string => truncateWithMarker(serializeResult(r), RESULT_MAX);
+
+const logArgs = (args: unknown): unknown => {
+  if (args === null || typeof args !== 'object') {
+    return typeof args === 'string' ? truncateWithMarker(args, ARGS_MAX) : args;
+  }
+  let json: string;
+  try {
+    json = JSON.stringify(args) ?? '';
+  } catch {
+    return '[unserializable args]';
+  }
+  return json.length <= ARGS_MAX ? args : truncateWithMarker(json, ARGS_MAX);
+};
 
 export interface AgentDeps {
   doc: Document;
@@ -135,7 +176,7 @@ export function createAgent(deps: AgentDeps) {
           thought: '',
           tool: '<llm-error>',
           args: null,
-          result: `Error: LLM call failed — ${msg}.`,
+          result: resultToString(`Error: LLM call failed — ${msg}.`),
           durationMs: Date.now() - startedAt,
           historyMessages: sent,
           rawResponseChars: 0,
@@ -164,7 +205,7 @@ export function createAgent(deps: AgentDeps) {
           durationMs: Date.now() - startedAt,
           historyMessages: sent,
           rawResponseChars: chars,
-          raw,
+          raw: truncateWithMarker(raw, RAW_MAX),
         });
         continue;
       }
@@ -174,17 +215,27 @@ export function createAgent(deps: AgentDeps) {
       const outcome = tool
         ? await safeRun(tool, parsed.args, ctx)
         : { ok: false, result: unknownToolError(parsed.tool) };
+      const observedHasBanner =
+        parsed.tool === 'observe_page' && outcome.ok
+          ? Boolean((outcome.result as Observation).hasBanner)
+          : undefined;
+      const fullResult = serializeResult(outcome.result);
+      const previewTruncated = fullResult.length > RESULT_MAX;
       logStep({
         iteration,
         ts: startedAt,
-        thought: parsed.thought,
+        thought: truncateWithMarker(parsed.thought, THOUGHT_MAX),
         tool: parsed.tool,
-        args: parsed.args,
-        result: resultToString(outcome.result),
+        args: logArgs(parsed.args),
+        result: truncateWithMarker(fullResult, RESULT_MAX),
+        ...(previewTruncated
+          ? { resultFull: truncateWithMarker(fullResult, RESULT_FULL_MAX) }
+          : {}),
         durationMs: Date.now() - startedAt,
         historyMessages: sent,
         rawResponseChars: chars,
-        raw,
+        raw: truncateWithMarker(raw, RAW_MAX),
+        ...(observedHasBanner !== undefined ? { observedHasBanner } : {}),
       });
       history.push({
         role: 'user',

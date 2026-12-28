@@ -49,6 +49,7 @@ describe.skipIf(!LIVE)('live agent smoke (LIVE_QA=1)', () => {
           result: s.result.slice(0, 160),
           historyMessages: s.historyMessages,
           durationMs: s.durationMs,
+          observedHasBanner: s.observedHasBanner,
         })),
       },
       null,

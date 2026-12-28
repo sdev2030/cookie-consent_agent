@@ -52,4 +52,19 @@ describe('sanitizeSettings', () => {
     const blank = sanitizeSettings({ llm: { ...DEFAULT_SETTINGS.llm, reasoningEffort: '  ' } });
     expect(blank.llm.reasoningEffort).toBeUndefined();
   });
+
+  it('accepts all four consent actions', () => {
+    for (const action of ['reject', 'accept-necessary', 'accept-all', 'none'] as const) {
+      expect(sanitizeSettings({ defaultAction: action }).defaultAction).toBe(action);
+    }
+  });
+
+  it('falls back to the default action for unknown or non-string values', () => {
+    expect(sanitizeSettings({ defaultAction: 'accept-everything' as never }).defaultAction).toBe(
+      DEFAULT_SETTINGS.defaultAction,
+    );
+    expect(sanitizeSettings({ defaultAction: 42 as never }).defaultAction).toBe(
+      DEFAULT_SETTINGS.defaultAction,
+    );
+  });
 });
