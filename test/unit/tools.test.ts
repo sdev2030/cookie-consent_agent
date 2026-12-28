@@ -188,6 +188,73 @@ describe('click_element', () => {
     expect(out.ok).toBe(true);
     expect(clicked).toBe(true);
   });
+
+  it('refuses disabled controls instead of reporting a successful click', async () => {
+    const doc = mount(`
+      <div id="cookie-banner">
+        <button disabled>Reject all</button>
+        <button aria-disabled="true">Accept necessary</button>
+      </div>`);
+    const ctx = makeCtx(doc, 'reject');
+    await run('observe_page', {}, ctx);
+    for (let i = 0; i < 2; i++) {
+      const out = await run('click_element', { index: i }, ctx);
+      expect(out.ok).toBe(false);
+      expect(out.result).toContain('disabled');
+    }
+  });
+
+  it('refuses links whose href would navigate away from the page', async () => {
+    const doc = mount('<div id="cookie-banner"><a href="/privacy-policy">Cookie policy</a></div>');
+    const ctx = makeCtx(doc, 'reject');
+    await run('observe_page', {}, ctx);
+    let clicked = false;
+    doc.querySelector('a')!.addEventListener('click', () => {
+      clicked = true;
+    });
+    const out = await run('click_element', { index: 0 }, ctx);
+    expect(out.ok).toBe(false);
+    expect(out.result).toContain('navigate away');
+    expect(clicked).toBe(false);
+  });
+
+  it('allows anchors without navigation hrefs', async () => {
+    const doc = mount('<div id="cookie-banner"><a>Manage cookies</a></div>');
+    const ctx = makeCtx(doc, 'reject');
+    await run('observe_page', {}, ctx);
+    let clicked = false;
+    doc.querySelector('a')!.addEventListener('click', () => {
+      clicked = true;
+    });
+    const out = await run('click_element', { index: 0 }, ctx);
+    expect(out.ok).toBe(true);
+    expect(clicked).toBe(true);
+  });
+
+  it('refuses localized and id-based Accept-all controls when reject', async () => {
+    const doc = mount(`
+      <div id="cookie-banner">
+        <button>Alle akzeptieren</button>
+        <button>Accept everything</button>
+        <button id="accept-all-button">Continue</button>
+        <button>Agree and continue</button>
+      </div>`);
+    const ctx = makeCtx(doc, 'reject');
+    await run('observe_page', {}, ctx);
+    for (let i = 0; i < 4; i++) {
+      const out = await run('click_element', { index: i }, ctx);
+      expect(out.ok).toBe(false);
+      expect(out.result).toContain('is not allowed when the desired action is reject');
+    }
+  });
+
+  it('still allows necessary-only accept controls when reject', async () => {
+    const doc = mount('<div id="cookie-banner"><button>Accept necessary</button></div>');
+    const ctx = makeCtx(doc, 'reject');
+    await run('observe_page', {}, ctx);
+    const out = await run('click_element', { index: 0 }, ctx);
+    expect(out.ok).toBe(true);
+  });
 });
 
 describe('set_checkbox', () => {
@@ -230,7 +297,7 @@ describe('set_checkbox', () => {
     await run('observe_page', {}, ctx);
     const out = await run('set_checkbox', { index: 0, checked: false }, ctx);
     expect(out.result).toBe(
-      'Error: element #0 is not a checkbox — click_element cannot toggle it and neither can this tool.',
+      'Error: element #0 is not a checkbox — use click_element for clickable controls.',
     );
   });
 

@@ -65,8 +65,49 @@ const stale = (index: number): string =>
 const isCheckbox = (el: Element): boolean =>
   el.tagName === 'INPUT' && (el as HTMLInputElement).type === 'checkbox';
 
+const isDisabledControl = (el: Element): boolean =>
+  el.hasAttribute('disabled') || el.getAttribute('aria-disabled') === 'true';
+
+/**
+ * Deny-phrase list for Accept-all controls. Matching inspects aria-label,
+ * textContent, id, and class (hyphens/underscores normalized), so localized
+ * labels and ids/classes like accept-all-button are covered. Necessary-only
+ * labels such as "Accept necessary" do not match.
+ */
+const ACCEPT_ALL_PATTERNS: readonly RegExp[] = [
+  /accept\s*all/i,
+  /accept\s*everything/i,
+  /allow\s*all/i,
+  /\bi\s*agree\b/i,
+  /agree\s+and\s+continue/i,
+  /alle\s+(?:cookies\s+)?akzeptieren/i,
+  /akzeptier(?:en|e)\s+alle/i,
+  /alles\s+akzeptieren/i,
+  /einverstanden/i,
+  /acceptez\s+tout/i,
+  /tout\s+accepter/i,
+  /accepter\s+tout/i,
+  /je\s+accepte/i,
+  /aceptar\s+(?:todo|todos)/i,
+  /acepto\s+(?:todo|todos)/i,
+  /accetta\s+tutti/i,
+  /accetto\s+tutti/i,
+  /aceitar\s+(?:tudo|todos)/i,
+  /aceito\s+(?:tudo|todos)/i,
+  /alles\s+accepteren/i,
+  /accepteer\s+alles/i,
+  /zaakceptuj\s+wszystko/i,
+  /akceptuj\s+wszystkie/i,
+];
+
+const acceptAllHaystack = (el: Element): string =>
+  [el.getAttribute('aria-label') ?? '', el.textContent ?? '', el.id, el.getAttribute('class') ?? '']
+    .join(' ')
+    .replace(/[-_]+/g, ' ')
+    .toLowerCase();
+
 const isAcceptAllLabel = (el: Element): boolean =>
-  /accept\s*all/i.test(`${el.getAttribute('aria-label') ?? ''} ${el.textContent ?? ''}`);
+  ACCEPT_ALL_PATTERNS.some((re) => re.test(acceptAllHaystack(el)));
 
 const acceptAllDenied = (action: ConsentAction): string =>
   `Error: "Accept all" is not allowed when the desired action is ${action} — ` +
@@ -90,10 +131,24 @@ function clickElement(args: unknown, ctx: ToolContext): ToolOutcome {
   if (index < 0 || index >= st.elements.length) return err(outOfRange(index, st.elements.length));
   const el = st.elements[index];
   if (!el.isConnected || !isVisible(el)) return err(stale(index));
+  if (isDisabledControl(el)) {
+    return err(
+      `Error: element #${index} is disabled — choose an enabled control or re-run observe_page.`,
+    );
+  }
   if (isCheckbox(el)) {
     return err(`Error: element #${index} is a checkbox — use set_checkbox instead.`);
   }
   if (ctx.action !== 'accept-all' && isAcceptAllLabel(el)) return err(acceptAllDenied(ctx.action));
+  if (el.tagName === 'A') {
+    const href = el.getAttribute('href')?.trim() ?? '';
+    if (href && !href.startsWith('#') && !href.toLowerCase().startsWith('javascript:')) {
+      return err(
+        `Error: element #${index} is a link with href "${href}" — clicking it would navigate away ` +
+          'from the page; choose a banner control or re-run observe_page.',
+      );
+    }
+  }
   (el as HTMLElement).click();
   return {
     ok: true,
@@ -115,8 +170,7 @@ function setCheckbox(args: unknown, ctx: ToolContext): ToolOutcome {
   if (!el.isConnected || !isVisible(el)) return err(stale(index));
   if (!isCheckbox(el)) {
     return err(
-      `Error: element #${index} is not a checkbox — click_element cannot toggle it and ` +
-        'neither can this tool.',
+      `Error: element #${index} is not a checkbox — use click_element for clickable controls.`,
     );
   }
   if (ctx.action !== 'accept-all' && isAcceptAllLabel(el)) return err(acceptAllDenied(ctx.action));

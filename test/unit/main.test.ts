@@ -145,6 +145,131 @@ describe('content-script bootstrap', () => {
     expect(runs).toHaveLength(1);
   });
 
+  it('uses the LLM config captured at run start even if settings change mid-run', async () => {
+    const sentConfigs: unknown[] = [];
+    let callCount = 0;
+    chromeStub.runtime.sendMessage.mockImplementation(async (msg: unknown) => {
+      const m = msg as { config: unknown };
+      sentConfigs.push(m.config);
+      callCount += 1;
+      if (callCount === 1) {
+        store.settings = {
+          enabled: true,
+          defaultAction: 'reject',
+          llm: { baseUrl: 'http://changed/v1', model: 'changed-model', maxIterations: 6 },
+        };
+        return {
+          ok: true,
+          content: JSON.stringify({ thought: 'look', tool: 'observe_page', args: {} }),
+        };
+      }
+      return {
+        ok: true,
+        content: JSON.stringify({
+          thought: 'done',
+          tool: 'finish',
+          args: { outcome: 'unhandled', reason: 'no-banner: none' },
+        }),
+      };
+    });
+
+    const listener = listeners[0];
+    const sendResponse = vi.fn();
+    listener({ type: 'agent:run' }, {}, sendResponse);
+
+    await flushMicrotasks(120);
+
+    expect(sentConfigs).toHaveLength(2);
+    expect(sentConfigs[0]).toEqual(
+      expect.objectContaining({
+        baseUrl: 'http://10.0.0.245:18400/v1',
+        model: 'qwen4-35b',
+      }),
+    );
+    expect(sentConfigs[1]).toEqual(sentConfigs[0]);
+    const runs = store.agentRuns as Array<{ outcome: string }>;
+    expect(runs[0].outcome).toBe('unhandled');
+  });
+
+  it('skips retry LLM round trips on plain pages with no consent hints', async () => {
+    document.body.innerHTML = '<main><h1>Plain page</h1></main>';
+    let calls = 0;
+    chromeStub.runtime.sendMessage.mockImplementation(async () => {
+      calls += 1;
+      if (calls === 1) {
+        return {
+          ok: true,
+          content: JSON.stringify({
+            thought: 'look',
+            tool: 'observe_page',
+            args: {},
+          }),
+        };
+      }
+      return {
+        ok: true,
+        content: JSON.stringify({
+          thought: 'done',
+          tool: 'finish',
+          args: { outcome: 'unhandled', reason: 'no-banner: none' },
+        }),
+      };
+    });
+
+    const listener = listeners[0];
+    listener({ type: 'agent:run' }, {}, vi.fn());
+
+    await flushMicrotasks(120);
+    expect(chromeStub.runtime.sendMessage).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(1); // first retry hint check scheduled (+4s)
+
+    vi.advanceTimersByTime(4000);
+    expect(vi.getTimerCount()).toBe(1); // second hint check scheduled (+9s)
+
+    vi.advanceTimersByTime(9000);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(chromeStub.runtime.sendMessage).toHaveBeenCalledTimes(2);
+    expect((store.agentRuns as unknown[]).length).toBe(1);
+  });
+
+  it('runs a retry LLM trip when consent hints exist at the retry check', async () => {
+    document.body.innerHTML =
+      '<div id="cookie-banner" style="display:none"><button>Reject all</button></div>';
+    let calls = 0;
+    chromeStub.runtime.sendMessage.mockImplementation(async () => {
+      calls += 1;
+      if (calls % 2 === 1) {
+        return {
+          ok: true,
+          content: JSON.stringify({
+            thought: 'look',
+            tool: 'observe_page',
+            args: {},
+          }),
+        };
+      }
+      return {
+        ok: true,
+        content: JSON.stringify({
+          thought: 'done',
+          tool: 'finish',
+          args: { outcome: 'unhandled', reason: 'no-banner: none' },
+        }),
+      };
+    });
+
+    const listener = listeners[0];
+    listener({ type: 'agent:run' }, {}, vi.fn());
+    await flushMicrotasks(120);
+
+    vi.advanceTimersByTime(4000);
+    await flushMicrotasks(160);
+
+    expect(chromeStub.runtime.sendMessage.mock.calls.length).toBeGreaterThanOrEqual(3);
+    const runs = store.agentRuns as Array<{ trigger?: string }>;
+    expect(runs.some((r) => r.trigger === 'retry')).toBe(true);
+  });
+
   it('cancels the pending auto-run timer when a manual run starts', async () => {
     chromeStub.runtime.sendMessage.mockImplementation(() => new Promise(() => {}));
     expect(vi.getTimerCount()).toBe(1); // the auto-run timer scheduled at import

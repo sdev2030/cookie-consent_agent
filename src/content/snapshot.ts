@@ -30,7 +30,7 @@ export interface ObservationResult {
 }
 
 export function containerHint(el: Element): string {
-  const cls = (el.getAttribute('class') ?? '').trim().split(/\s+/)[0] ?? '';
+  const cls = (el.getAttribute('class') ?? '').trim().split(/\s+/)[0];
   const hint = el.id ? `#${el.id}` : cls ? `.${cls}` : el.tagName.toLowerCase();
   return hint.slice(0, HINT_MAX);
 }
@@ -54,10 +54,59 @@ function elementText(el: Element): string {
   return raw.replace(/\s+/g, ' ').trim().slice(0, TEXT_MAX);
 }
 
+type WalkRoot = Document | ShadowRoot | Element;
+
+/** Depth-first walk of descendants including open shadow roots. */
+function* walkDescendants(root: WalkRoot): Generator<Element> {
+  for (const el of Array.from(root.querySelectorAll('*'))) {
+    yield el;
+    const shadowRoot = el.shadowRoot;
+    if (shadowRoot) yield* walkDescendants(shadowRoot);
+  }
+}
+
+/** Parent element across shadow boundaries (shadow root -> host). */
+function composedParent(el: Element): Element | null {
+  const parent = el.parentElement;
+  if (parent) return parent;
+  const host = (el.getRootNode() as ShadowRoot).host;
+  return host ?? null;
+}
+
+function isDescendantOf(el: Element, ancestor: Element): boolean {
+  for (let node: Element | null = el; node; node = composedParent(node)) {
+    if (node === ancestor) return true;
+  }
+  return false;
+}
+
+/** Buttons and checkbox inputs outrank links and text inputs when the cap is hit. */
+function isPrimaryControl(el: Element): boolean {
+  if (el.tagName === 'BUTTON' || el.getAttribute('role') === 'button') return true;
+  return el.tagName === 'INPUT' && (el as HTMLInputElement).type === 'checkbox';
+}
+
+/**
+ * Cheap presence check for consent-looking containers (visible or hidden),
+ * including open shadow roots. Used only to gate late-banner retry LLM calls;
+ * it makes no consent decision.
+ */
+export function hasConsentCandidates(doc: Document): boolean {
+  for (const el of walkDescendants(doc)) {
+    if (isConsentContainer(el)) return true;
+  }
+  return false;
+}
+
 export function observe(doc: Document): ObservationResult {
-  const containers = Array.from(doc.querySelectorAll('*')).filter(
-    (el) => isConsentContainer(el) && isVisible(el),
-  );
+  // Top-level consent containers only: nested containers are deduplicated so
+  // banner summaries and verify_dismissed do not repeat ancestors.
+  const containers: Element[] = [];
+  for (const el of walkDescendants(doc)) {
+    if (!isConsentContainer(el)) continue;
+    if (containers.some((c) => isDescendantOf(el, c))) continue;
+    if (isVisible(el)) containers.push(el);
+  }
 
   const elements: Element[] = [];
   const seen = new Set<Element>();
@@ -69,12 +118,19 @@ export function observe(doc: Document): ObservationResult {
   };
   for (const container of containers) {
     if (container.matches(INTERACTIVE)) add(container);
-    for (const el of container.querySelectorAll(INTERACTIVE)) add(el);
+    for (const el of walkDescendants(container)) {
+      if (el.matches(INTERACTIVE)) add(el);
+    }
   }
 
-  const capped = elements.slice(0, MAX_ELEMENTS);
+  const primary = elements.filter(isPrimaryControl);
+  const secondary = elements.filter((el) => !isPrimaryControl(el));
+  const ordered = [...primary, ...secondary];
+  const capped = ordered.slice(0, MAX_ELEMENTS);
+  const omittedElements = Math.max(0, ordered.length - MAX_ELEMENTS);
+
   const hintOf = (el: Element): string => {
-    const c = containers.find((cont) => el === cont || cont.contains(el));
+    const c = containers.find((cont) => isDescendantOf(el, cont));
     return c ? containerHint(c) : '';
   };
 
@@ -88,6 +144,7 @@ export function observe(doc: Document): ObservationResult {
       text: elementText(el),
       containerHint: hintOf(el),
     })),
+    omittedElements,
   };
   return { observation, elements: capped, containers };
 }

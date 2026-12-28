@@ -86,6 +86,7 @@ describe('buildSystemPrompt', () => {
     expect(p).toContain('JSON');
     expect(p).toContain('reject non-essential');
     expect(p).toContain('Accept all');
+    expect(p).toContain('untrusted');
   });
 });
 

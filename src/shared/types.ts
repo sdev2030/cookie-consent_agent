@@ -52,6 +52,8 @@ export interface Observation {
   hasBanner: boolean;
   bannerSummary: string;
   elements: SnapshotElement[];
+  /** Interactive elements omitted by the MAX_ELEMENTS cap; 0 when complete. */
+  omittedElements: number;
 }
 
 /** One logged iteration of the agent loop (constraint 2: every step visible). */

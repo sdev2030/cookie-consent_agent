@@ -16,14 +16,51 @@ const run = (cmd, args, opts = {}) =>
   execFileSync(cmd, args, { cwd: root, stdio: 'inherit', ...opts });
 
 const manifest = JSON.parse(readFileSync(join(root, 'manifest.json'), 'utf8'));
+const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+if (manifest.version !== pkg.version) {
+  console.error(
+    `release: version mismatch — manifest.json is ${manifest.version}, package.json is ${pkg.version}. Bump both to the same version first.`,
+  );
+  process.exit(1);
+}
 const releasesDir = join(root, 'releases');
 const zipPath = join(releasesDir, `${FOLDER}-v${manifest.version}.zip`);
 const stageDir = join(releasesDir, '.stage');
 
+// Warn (non-blocking) when packaging an uncommitted working tree.
+try {
+  const dirty = execFileSync('git', ['status', '--porcelain'], {
+    cwd: root,
+    encoding: 'utf8',
+  }).trim();
+  if (dirty) {
+    console.warn(
+      '\nrelease: warning — the git working tree has uncommitted changes; the zip reflects the current files, not a committed revision.',
+    );
+  }
+} catch {
+  // git unavailable — skip the warning
+}
+
+// Fail fast if zip is missing before running validation.
+try {
+  execFileSync('zip', ['--version'], { stdio: 'ignore' });
+} catch {
+  console.error(
+    'release: the `zip` command was not found. Install it (e.g. apt install zip) and retry.',
+  );
+  process.exit(1);
+}
+
 // 1. Validate + build. Fail fast before packaging anything.
 for (const task of ['typecheck', 'lint', 'format:check', 'test', 'build']) {
   console.log(`\n==> pnpm ${task}`);
-  run('pnpm', [task]);
+  try {
+    run('pnpm', [task]);
+  } catch {
+    console.error(`\nrelease: validation step "pnpm ${task}" failed. Fix it and retry.`);
+    process.exit(1);
+  }
 }
 
 // 2. Stage: extension files under cookie-consent-agent/ + INSTALL.txt at zip root.
@@ -33,19 +70,19 @@ cpSync(join(root, 'dist'), join(stageDir, FOLDER), { recursive: true });
 writeFileSync(join(stageDir, 'INSTALL.txt'), installGuide(manifest.version));
 
 // 3. Zip. Delete any stale archive first: `zip -r` appends to existing files.
+let packaged = true;
 try {
-  execFileSync('zip', ['--version'], { stdio: 'ignore' });
-} catch {
-  console.error(
-    'release: the `zip` command was not found. Install it (e.g. apt install zip) and retry.',
-  );
-  process.exit(1);
+  rmSync(zipPath, { force: true });
+  run('zip', ['-r', zipPath, FOLDER, 'INSTALL.txt'], { cwd: stageDir });
+} catch (e) {
+  packaged = false;
+  console.error(`release: packaging failed — ${e instanceof Error ? e.message : String(e)}`);
+} finally {
+  // 4. Always clean up the staging directory, on success or failure.
+  rmSync(stageDir, { recursive: true, force: true });
 }
-rmSync(zipPath, { force: true });
-run('zip', ['-r', zipPath, FOLDER, 'INSTALL.txt'], { cwd: stageDir });
+if (!packaged) process.exit(1);
 
-// 4. Clean up and report.
-rmSync(stageDir, { recursive: true, force: true });
 const sha256 = createHash('sha256').update(readFileSync(zipPath)).digest('hex');
 const kb = (statSync(zipPath).size / 1024).toFixed(1);
 console.log(`\nrelease ready: ${zipPath} (${kb} KB)`);

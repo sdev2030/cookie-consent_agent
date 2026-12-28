@@ -26,6 +26,24 @@ describe('isVisible', () => {
     const doc = mount('<div style="visibility:hidden"><button>x</button></div>');
     expect(isVisible(doc.querySelector('button')!)).toBe(false);
   });
+
+  it('is false when an ancestor has opacity:0', () => {
+    const doc = mount('<div style="opacity:0"><button>x</button></div>');
+    expect(isVisible(doc.querySelector('button')!)).toBe(false);
+  });
+
+  it('follows the shadow host chain for visibility', () => {
+    document.body.innerHTML = '';
+    const host = document.createElement('div');
+    host.style.display = 'none';
+    const shadow = host.attachShadow({ mode: 'open' });
+    shadow.innerHTML = '<button>x</button>';
+    document.body.appendChild(host);
+    expect(isVisible(shadow.querySelector('button')!)).toBe(false);
+
+    host.style.display = 'block';
+    expect(isVisible(shadow.querySelector('button')!)).toBe(true);
+  });
 });
 
 describe('sleep', () => {

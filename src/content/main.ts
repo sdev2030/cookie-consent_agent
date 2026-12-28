@@ -7,9 +7,17 @@
 // does not decide the outcome.
 
 import { createStorage } from '../shared/storage';
-import type { AgentStep, ChatMessage, RunLog, RunTrigger, Settings } from '../shared/types';
+import type {
+  AgentStep,
+  ChatMessage,
+  LlmConfig,
+  RunLog,
+  RunTrigger,
+  Settings,
+} from '../shared/types';
 import { createAgent } from './agent';
-import { nextRetryDelay, shouldRetry } from './retry';
+import { RETRY_DELAYS_MS, nextRetryDelay, shouldRetry } from './retry';
+import { hasConsentCandidates } from './snapshot';
 
 const storage = createStorage(chrome.storage.local);
 
@@ -28,15 +36,36 @@ export interface RunStartResult {
   reason?: string;
 }
 
-async function chat(messages: ChatMessage[]): Promise<string> {
-  const settings = await storage.getSettings();
-  const res = (await chrome.runtime.sendMessage({
-    type: 'llm:chat',
-    config: settings.llm,
-    messages,
-  })) as { ok?: boolean; content?: string; error?: string } | undefined;
-  if (!res?.ok) throw new Error(res?.error ?? 'service worker did not respond');
-  return res.content as string;
+/** LLM transport bound to the settings captured at run start (not re-read per call). */
+function chatWithConfig(config: LlmConfig) {
+  return async (messages: ChatMessage[]): Promise<string> => {
+    const res = (await chrome.runtime.sendMessage({
+      type: 'llm:chat',
+      config,
+      messages,
+    })) as { ok?: boolean; content?: string; error?: string } | undefined;
+    if (!res?.ok) throw new Error(res?.error ?? 'service worker did not respond');
+    return res.content as string;
+  };
+}
+
+/**
+ * Schedule a cheap consent-hint check at the retry delay. Only when consent-
+ * looking containers exist at check time do we spend an LLM retry round trip;
+ * plain pages skip retry runs entirely while later checks still run on budget.
+ */
+function scheduleRetryCheck(): void {
+  if (retriesUsed >= RETRY_DELAYS_MS.length) return;
+  const delay = nextRetryDelay(retriesUsed);
+  retriesUsed += 1;
+  retryTimer = setTimeout(() => {
+    retryTimer = null;
+    if (hasConsentCandidates(document)) {
+      void runAgent('retry');
+    } else if (retriesUsed < RETRY_DELAYS_MS.length) {
+      scheduleRetryCheck();
+    }
+  }, delay);
 }
 
 async function executeRun(run: RunLog, settings: Settings): Promise<void> {
@@ -51,7 +80,7 @@ async function executeRun(run: RunLog, settings: Settings): Promise<void> {
       domain: location.hostname,
       action: settings.defaultAction,
       maxIterations: settings.llm.maxIterations,
-      chat,
+      chat: chatWithConfig(settings.llm),
       onStep,
     }).run();
     run.outcome = result.outcome;
@@ -70,11 +99,7 @@ async function executeRun(run: RunLog, settings: Settings): Promise<void> {
     currentRun = null;
     running = false;
     // Second chance for banners that inject after the scan (retry.ts).
-    if (shouldRetry(run, retriesUsed)) {
-      const delay = nextRetryDelay(retriesUsed);
-      retriesUsed += 1;
-      retryTimer = setTimeout(() => void runAgent('retry'), delay);
-    }
+    if (shouldRetry(run, retriesUsed)) scheduleRetryCheck();
   }
 }
 

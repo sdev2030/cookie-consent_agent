@@ -125,10 +125,13 @@ model output gets one corrective retry. The whole history of a run is what the p
 the JSON export show.
 
 If a run finishes `unhandled` having seen **no banner at all**, the extension schedules bounded
-second-chance re-checks (+4 s, +9 s): consent banners are often injected by the site's CMP a
-few seconds after load, and a single fixed-delay scan would make identical page loads finish
-differently depending purely on timing. Re-checks are logged as separate runs labelled
-`[retry]` and stop as soon as one handles the banner (or the budget is spent).
+second-chance checks (+4 s, +9 s): consent banners are often injected by the site's CMP a few
+seconds after load, and a single fixed-delay scan would make identical page loads finish
+differently depending purely on timing. At each scheduled check the content script runs a cheap
+DOM hint scan for consent-looking containers (including hidden ones and open shadow roots) and
+only then spends an LLM retry round trip, logged as a separate `[retry]` run. Plain pages with no
+consent hints therefore avoid extra LLM calls and log entries; the hint scan only gates retry
+timing and makes no consent decision itself (the LLM still decides everything on each run).
 
 ### Constraint mapping (assignment rubric)
 
@@ -161,8 +164,9 @@ snapshot, tools, DOM helpers, bootstrap), `src/background/` (service-worker LLM 
 ### Releases
 
 `pnpm release` is the one-command release path: it runs the full validation chain
-(typecheck → lint → format:check → test → build), then packages `dist/` into
-`releases/cookie-consent-agent-v<version>.zip` — extension files under a
+(typecheck → lint → format:check → test → build), asserts that `manifest.json` and
+`package.json` versions match, warns if the git tree has uncommitted changes, then packages
+`dist/` into `releases/cookie-consent-agent-v<version>.zip` — extension files under a
 `cookie-consent-agent/` folder plus a plain-language `INSTALL.txt` for the recipient —
 and prints the SHA-256. Requires the `zip` command on PATH.
 
@@ -178,9 +182,10 @@ test runs.
 ## Known limitations
 
 - **Main frame only.** Banners inside cross-origin iframes are not seen (content script runs in
-  the top frame).
-- **Late banners.** The auto-run fires ~1.2s after load; a banner injected much later is missed
-  until you use "Run on this page" or reload.
+  the top frame). Open shadow roots in the top frame are traversed; closed shadow roots are not.
+- **Late banners.** The auto-run fires ~1.2s after load; bounded hint checks (+4 s, +9 s) catch
+  banners injected by then when consent-looking containers exist. Banners injected after that
+  budget are missed until you use "Run on this page" or reload.
 - **No deterministic fallback.** If the LLM endpoint is down or the model misbehaves, the run
   logs `failed`/`unhandled` and the banner stays. That is the honest behavior by design.
 - **Iteration cap.** Complex preference flows longer than 6 steps end as `failed` with the

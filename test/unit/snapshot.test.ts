@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_ELEMENTS, TEXT_MAX, observe } from '../../src/content/snapshot';
+import { MAX_ELEMENTS, TEXT_MAX, hasConsentCandidates, observe } from '../../src/content/snapshot';
 
 const mount = (html: string): Document => {
   document.body.innerHTML = html;
@@ -55,7 +55,7 @@ describe('observe', () => {
     expect(observation.elements.map((e) => e.text)).toEqual(['Reject all']);
   });
 
-  it('caps the element list at MAX_ELEMENTS', () => {
+  it('caps the element list at MAX_ELEMENTS and reports how many were omitted', () => {
     const buttons = Array.from(
       { length: MAX_ELEMENTS + 5 },
       (_, i) => `<button>b${i}</button>`,
@@ -64,6 +64,71 @@ describe('observe', () => {
     const { observation } = observe(doc);
     expect(observation.elements).toHaveLength(MAX_ELEMENTS);
     expect(observation.elements.at(-1)!.index).toBe(MAX_ELEMENTS - 1);
+    expect(observation.omittedElements).toBe(5);
+  });
+
+  it('reports no omitted elements when the snapshot fits under the cap', () => {
+    const doc = mount('<div id="consent"><button>Reject all</button></div>');
+    expect(observe(doc).observation.omittedElements).toBe(0);
+  });
+
+  it('deduplicates nested consent containers to the top-level one', () => {
+    const doc = mount(`
+      <div id="cookie-banner" class="consent">
+        <div class="consent-inner"><button>Reject all</button></div>
+      </div>`);
+    const result = observe(doc);
+    expect(result.containers).toHaveLength(1);
+    expect(result.containers[0]).toBe(doc.querySelector('#cookie-banner'));
+    expect(result.observation.bannerSummary).toBe('#cookie-banner');
+    expect(result.observation.elements).toHaveLength(1);
+  });
+
+  it('prioritizes buttons and checkboxes over links and text inputs when capping', () => {
+    const doc = mount(`
+      <div id="consent">
+        <a href="/policy">Cookie policy</a>
+        <input type="text" placeholder="email">
+        <button>Reject all</button>
+        <input type="checkbox" aria-label="Marketing">
+      </div>`);
+    const { observation } = observe(doc);
+    expect(observation.elements.map((e) => e.text)).toEqual([
+      'Reject all',
+      'Marketing',
+      'Cookie policy',
+      'email',
+    ]);
+    expect(observation.elements.map((e) => e.tag)).toEqual(['button', 'input', 'a', 'input']);
+  });
+
+  it('finds consent containers and controls inside open shadow roots', () => {
+    document.body.innerHTML = '';
+    const host = document.createElement('div');
+    const shadow = host.attachShadow({ mode: 'open' });
+    shadow.innerHTML =
+      '<div id="cookie-banner"><button>Reject all</button><button>Accept all</button></div>';
+    document.body.appendChild(host);
+    const result = observe(document);
+    expect(result.observation.hasBanner).toBe(true);
+    expect(result.observation.elements.map((e) => e.text)).toEqual(['Reject all', 'Accept all']);
+    expect(result.elements[0]).toBe(shadow.querySelector('button'));
+  });
+
+  it('hasConsentCandidates finds consent-looking containers even when hidden', () => {
+    expect(hasConsentCandidates(mount('<main><h1>Hi</h1></main>'))).toBe(false);
+    expect(
+      hasConsentCandidates(
+        mount('<div id="cookie-banner" style="display:none"><button>Reject all</button></div>'),
+      ),
+    ).toBe(true);
+
+    document.body.innerHTML = '';
+    const host = document.createElement('div');
+    host.attachShadow({ mode: 'open' }).innerHTML =
+      '<div class="consent-banner"><button>Reject all</button></div>';
+    document.body.appendChild(host);
+    expect(hasConsentCandidates(document)).toBe(true);
   });
 
   it('truncates long button text to TEXT_MAX characters', () => {
